@@ -20,6 +20,19 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Supabase authentication
+
+1. Copy `.env.example` to `.env.local` and add your Supabase project URL and publishable key.
+2. In Supabase, enable Google and GitHub under **Authentication → Providers** if you want to use those buttons.
+3. Add `http://localhost:3000/auth/callback` and your deployed `/auth/callback` URL to the Supabase project's allowed redirect URLs.
+4. Set `NEXT_PUBLIC_SITE_URL` to your deployed origin in production.
+
+Email sign-in uses a passwordless link. Successful OAuth and email sign-ins return to `/projects`; unauthenticated visits to `/c` or `/projects` are redirected to sign-in.
+
+## Project storage
+
+Run [`supabase/projects.sql`](./supabase/projects.sql) once in the Supabase SQL Editor to create the projects table. Apply each file in [`supabase/migrations/`](./supabase/migrations/) in timestamp order. Run [`20261212135400_project_sharing.sql`](./supabase/migrations/20261212135400_project_sharing.sql) to add project sharing. Owners can keep projects private, allow all signed-in users to view them, or allow specific signed-in accounts by email. Email sharing does not send invitations; recipients must sign in with an allowed address.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
