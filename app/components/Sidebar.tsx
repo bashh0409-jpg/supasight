@@ -12,11 +12,12 @@ import { X } from "lucide-react";
 
 type SidebarProps = {
   isOpen: boolean;
+  rulersVisible: boolean;
 };
 
 type SidebarTab = "agent" | "layers" | "export" | "styles";
 
-export default function Sidebar({ isOpen }: SidebarProps) {
+export default function Sidebar({ isOpen, rulersVisible }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -95,7 +96,9 @@ export default function Sidebar({ isOpen }: SidebarProps) {
   return (
     <aside
       id="canvas-sidebar"
-      className={`pointer-events-none absolute bottom-15 left-0 top-15 z-[1] flex w-80 px-2 text-white transition-transform duration-300 ease-out ${
+      className={`pointer-events-none absolute bottom-15 left-0 top-15 z-[1] flex w-80 ${
+        rulersVisible ? "pl-4" : "pl-2"
+      } text-white transition-[translate,padding] duration-300 ease-out ${
         isOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"
       }`}
     >
@@ -136,7 +139,6 @@ export default function Sidebar({ isOpen }: SidebarProps) {
                 >
                   <X size={14} />
               </button>
-
               <div className="w-10"/>
               </div>
             </div>

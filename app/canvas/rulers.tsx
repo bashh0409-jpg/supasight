@@ -50,6 +50,8 @@ const initialTransform: CanvasRulerTransform = {
   zoom: 1,
 };
 let canvasRulerTransform = initialTransform;
+let canvasRulerTransformTarget = initialTransform;
+let canvasRulerAnimationFrame: number | null = null;
 const canvasRulerSubscribers = new Set<() => void>();
 
 function getCanvasRulerTransformSnapshot() {
@@ -71,17 +73,52 @@ export function updateCanvasRulerTransform(
   panX: number,
   panY: number,
   zoom: number,
+  animate = false,
 ) {
+  const target = { panX, panY, zoom };
   if (
-    canvasRulerTransform.panX === panX &&
-    canvasRulerTransform.panY === panY &&
-    canvasRulerTransform.zoom === zoom
+    canvasRulerTransformTarget.panX === panX &&
+    canvasRulerTransformTarget.panY === panY &&
+    canvasRulerTransformTarget.zoom === zoom
   ) {
     return;
   }
 
-  canvasRulerTransform = { panX, panY, zoom };
-  canvasRulerSubscribers.forEach((listener) => listener());
+  if (canvasRulerAnimationFrame !== null) {
+    window.cancelAnimationFrame(canvasRulerAnimationFrame);
+    canvasRulerAnimationFrame = null;
+  }
+
+  canvasRulerTransformTarget = target;
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!animate || typeof window === "undefined" || prefersReducedMotion) {
+    canvasRulerTransform = target;
+    canvasRulerSubscribers.forEach((listener) => listener());
+    return;
+  }
+
+  const start = canvasRulerTransform;
+  const startTime = window.performance.now();
+  const duration = 320;
+  const animateFrame = (time: number) => {
+    const progress = Math.min(1, (time - startTime) / duration);
+    const easedProgress = 1 - (1 - progress) ** 3;
+    canvasRulerTransform = {
+      panX: start.panX + (target.panX - start.panX) * easedProgress,
+      panY: start.panY + (target.panY - start.panY) * easedProgress,
+      zoom: start.zoom + (target.zoom - start.zoom) * easedProgress,
+    };
+    canvasRulerSubscribers.forEach((listener) => listener());
+
+    if (progress < 1) {
+      canvasRulerAnimationFrame = window.requestAnimationFrame(animateFrame);
+    } else {
+      canvasRulerAnimationFrame = null;
+    }
+  };
+  canvasRulerAnimationFrame = window.requestAnimationFrame(animateFrame);
 }
 
 function getCanvasRulerTicks(
@@ -546,7 +583,7 @@ export function CanvasRulers({
       )}
       {labelsVisible && hoveredRuler && tooltipStyle && (
         <div
-          className="pointer-events-none absolute z-10 rounded-lg bg-zinc-950 px-2.5 py-1 text-[10px] font-semibold leading-none text-white shadow-lg"
+          className="pointer-events-none absolute z-10 rounded-full bg-zinc-950 px-2 min-w-[40px] flex items-center justify-center py-1 text-[10px] font-bold leading-none text-white shadow-lg"
           style={tooltipStyle}
         >
           <span className="relative">

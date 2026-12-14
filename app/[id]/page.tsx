@@ -18,8 +18,12 @@ import {
 } from "react";
 import {
   Delete,
+  Crosshair,
+  LocateFixed,
+  RotateCcw,
   RotateCcwSquare,
   RotateCwSquare,
+  Scan,
   Search,
   ZoomIn,
   ZoomOut,
@@ -27,6 +31,7 @@ import {
   Pause,
   Play,
   X,
+  Command,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -48,6 +53,9 @@ import {
   CanvasRulers,
   updateCanvasRulerTransform,
 } from "../canvas/rulers";
+import CanvasTabGuard, {
+  type CanvasTabStatus,
+} from "../canvas/CanvasTabGuard";
 import {
   detectMediaPlatform,
   isDirectMediaUrl,
@@ -1165,7 +1173,7 @@ function getCanvasStateErrorMessage(error: unknown) {
 }
 
 const panelClass =
-  "absolute bottom-2 flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white";
+  "absolute flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white";
 const CANVAS_GRID_SIZE = 24;
 const MIN_CANVAS_ZOOM = 0.01;
 const MAX_CANVAS_ZOOM = 2;
@@ -1472,6 +1480,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const canvasWorldRef = useRef<HTMLDivElement>(null);
+  const canvasTransformTransitionTimeoutRef = useRef<number | null>(null);
   const canvasPanRef = useRef({ x: 0, y: 0 });
   const canvasZoomRef = useRef(1);
   const canvasShapeIdRef = useRef(0);
@@ -1509,6 +1518,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [canvasGridOpacity, setCanvasGridOpacity] = useState(50);
   const [snapToGrid, setSnapToGrid] = useState(false);
   const [canvasZoom, setCanvasZoom] = useState(1);
+  const [canvasTabStatus, setCanvasTabStatus] =
+    useState<CanvasTabStatus>("checking");
   const [hasCanvasContent, setHasCanvasContent] = useState(false);
   const [zoomCollapsedSize, setZoomCollapsedSize] = useState<{
     width: number;
@@ -1754,10 +1765,46 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     scheduleCanvasStateSave();
   }
 
+  const setCanvasTransformAnimation = useCallback((animate: boolean) => {
+    const canvas = canvasRef.current;
+    const canvasWorld = canvasWorldRef.current;
+    const previousTimeout = canvasTransformTransitionTimeoutRef.current;
+    if (previousTimeout !== null) {
+      window.clearTimeout(previousTimeout);
+      canvasTransformTransitionTimeoutRef.current = null;
+      if (canvasWorld) canvasWorld.style.transition = "";
+      if (canvas) canvas.style.transition = "";
+    }
+
+    if (
+      !animate ||
+      !canvasWorld ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+
+    const transition = "320ms cubic-bezier(0.2, 0, 0, 1)";
+    canvasWorld.style.transition = `transform ${transition}`;
+    if (canvas) {
+      canvas.style.transition = `background-position ${transition}, background-size ${transition}`;
+    }
+    canvasTransformTransitionTimeoutRef.current = window.setTimeout(() => {
+      if (canvasWorldRef.current === canvasWorld) {
+        canvasWorld.style.transition = "";
+      }
+      if (canvas && canvasRef.current === canvas) {
+        canvas.style.transition = "";
+      }
+      canvasTransformTransitionTimeoutRef.current = null;
+    }, 360);
+  }, []);
+
   const setCanvasPan = useCallback(
-    (x: number, y: number) => {
+    (x: number, y: number, animate = false) => {
+      setCanvasTransformAnimation(animate);
       canvasPanRef.current = { x, y };
-      updateCanvasRulerTransform(x, y, canvasZoomRef.current);
+      updateCanvasRulerTransform(x, y, canvasZoomRef.current, animate);
       canvasStateRef.current = {
         ...canvasStateRef.current,
         panX: x,
@@ -1771,11 +1818,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       }
       scheduleCanvasStateSave();
     },
-    [scheduleCanvasStateSave],
+    [scheduleCanvasStateSave, setCanvasTransformAnimation],
   );
 
   const updateCanvasZoom = useCallback(
-    (nextZoom: number) => {
+    (nextZoom: number, animate = false) => {
+      setCanvasTransformAnimation(animate);
       const zoom = Math.min(
         MAX_CANVAS_ZOOM,
         Math.max(MIN_CANVAS_ZOOM, nextZoom),
@@ -1785,12 +1833,41 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         canvasPanRef.current.x,
         canvasPanRef.current.y,
         zoom,
+        animate,
       );
       canvasStateRef.current = { ...canvasStateRef.current, zoom };
       setCanvasZoom(zoom);
       scheduleCanvasStateSave();
     },
-    [scheduleCanvasStateSave],
+    [scheduleCanvasStateSave, setCanvasTransformAnimation],
+  );
+
+  const setCanvasView = useCallback(
+    (panX: number, panY: number, nextZoom: number, animate = false) => {
+      setCanvasTransformAnimation(animate);
+      const zoom = Math.min(
+        MAX_CANVAS_ZOOM,
+        Math.max(MIN_CANVAS_ZOOM, nextZoom),
+      );
+      canvasPanRef.current = { x: panX, y: panY };
+      canvasZoomRef.current = zoom;
+      updateCanvasRulerTransform(panX, panY, zoom, animate);
+      canvasStateRef.current = {
+        ...canvasStateRef.current,
+        panX,
+        panY,
+        zoom,
+      };
+      setCanvasZoom(zoom);
+      if (canvasWorldRef.current) {
+        canvasWorldRef.current.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`;
+      }
+      if (canvasRef.current) {
+        canvasRef.current.style.backgroundPosition = `${panX}px ${panY}px`;
+      }
+      scheduleCanvasStateSave();
+    },
+    [scheduleCanvasStateSave, setCanvasTransformAnimation],
   );
 
   function updateCanvasGridVisible(gridVisible: boolean) {
@@ -1819,12 +1896,152 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     saveCanvasRulerLabelsVisiblePreference(projectId, visible);
   }
 
-  function changeCanvasZoom(direction: -1 | 1) {
-    updateCanvasZoom(
-      Math.round((canvasZoomRef.current + direction * CANVAS_ZOOM_STEP) * 100) /
-        100,
+  const changeCanvasZoom = useCallback(
+    (direction: -1 | 1) => {
+      updateCanvasZoom(
+        Math.round(
+          (canvasZoomRef.current + direction * CANVAS_ZOOM_STEP) * 100,
+        ) / 100,
+      );
+    },
+    [updateCanvasZoom],
+  );
+
+  const getCanvasContentBounds = useCallback(() => {
+    const canvasWorld = canvasWorldRef.current;
+    if (!canvasWorld) return null;
+
+    const itemElements = canvasWorld.querySelectorAll<HTMLElement>(
+      "[data-canvas-shape-id], [data-canvas-image-id]",
     );
-  }
+    const itemBounds = Array.from(itemElements, (element) =>
+      element.getBoundingClientRect(),
+    ).filter((bounds) => bounds.width > 0 && bounds.height > 0);
+    if (itemBounds.length === 0) return null;
+
+    const left = Math.min(...itemBounds.map((bounds) => bounds.left));
+    const top = Math.min(...itemBounds.map((bounds) => bounds.top));
+    const right = Math.max(...itemBounds.map((bounds) => bounds.right));
+    const bottom = Math.max(...itemBounds.map((bounds) => bounds.bottom));
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    };
+  }, []);
+
+  const centerCanvasContent = useCallback(() => {
+    const canvas = canvasRef.current;
+    const bounds = getCanvasContentBounds();
+    if (!canvas || !bounds) return;
+
+    const canvasBounds = canvas.getBoundingClientRect();
+    const canvasCenterX = canvasBounds.left + canvasBounds.width / 2;
+    const canvasCenterY = canvasBounds.top + canvasBounds.height / 2;
+    const contentCenterX = (bounds.left + bounds.right) / 2;
+    const contentCenterY = (bounds.top + bounds.bottom) / 2;
+
+    setCanvasPan(
+      canvasPanRef.current.x + canvasCenterX - contentCenterX,
+      canvasPanRef.current.y + canvasCenterY - contentCenterY,
+      true,
+    );
+  }, [getCanvasContentBounds, setCanvasPan]);
+
+  const fitCanvasContent = useCallback(() => {
+    const canvas = canvasRef.current;
+    const bounds = getCanvasContentBounds();
+    if (!canvas || !bounds || bounds.width <= 0 || bounds.height <= 0) return;
+
+    const canvasBounds = canvas.getBoundingClientRect();
+    const padding = 64;
+    const availableWidth = Math.max(1, canvasBounds.width - padding * 2);
+    const availableHeight = Math.max(1, canvasBounds.height - padding * 2);
+    const currentZoom = canvasZoomRef.current;
+    const zoomFactor = Math.min(
+      availableWidth / bounds.width,
+      availableHeight / bounds.height,
+    );
+    const nextZoom = Math.min(
+      MAX_CANVAS_ZOOM,
+      Math.max(MIN_CANVAS_ZOOM, currentZoom * zoomFactor),
+    );
+    const canvasCenterX = canvasBounds.left + canvasBounds.width / 2;
+    const canvasCenterY = canvasBounds.top + canvasBounds.height / 2;
+    const contentCenterX = (bounds.left + bounds.right) / 2;
+    const contentCenterY = (bounds.top + bounds.bottom) / 2;
+    const contentWorldCenterX =
+      (contentCenterX - canvasCenterX - canvasPanRef.current.x) / currentZoom;
+    const contentWorldCenterY =
+      (contentCenterY - canvasCenterY - canvasPanRef.current.y) / currentZoom;
+
+    setCanvasView(
+      -contentWorldCenterX * nextZoom,
+      -contentWorldCenterY * nextZoom,
+      nextZoom,
+      true,
+    );
+  }, [getCanvasContentBounds, setCanvasView]);
+
+  useEffect(() => {
+    const handleZoomShortcuts = (event: KeyboardEvent) => {
+      if (canvasTabStatus !== "active") return;
+      if (event.defaultPrevented || event.altKey) return;
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+
+      if (!event.metaKey && !event.ctrlKey && event.shiftKey) {
+        const key = event.key.toLowerCase();
+        if (key === "c" || event.code === "KeyC") {
+          event.preventDefault();
+          centerCanvasContent();
+        } else if (event.code === "Digit1" || event.key === "!") {
+          event.preventDefault();
+          fitCanvasContent();
+        }
+        return;
+      }
+
+      if (!event.metaKey && !event.ctrlKey) return;
+      if (
+        event.key === "+" ||
+        event.key === "=" ||
+        event.code === "NumpadAdd"
+      ) {
+        event.preventDefault();
+        changeCanvasZoom(1);
+      } else if (
+        event.key === "-" ||
+        event.key === "_" ||
+        event.code === "NumpadSubtract"
+      ) {
+        event.preventDefault();
+        changeCanvasZoom(-1);
+      } else if (event.key === "0" || event.code === "Numpad0") {
+        event.preventDefault();
+        updateCanvasZoom(1, true);
+      }
+    };
+
+    window.addEventListener("keydown", handleZoomShortcuts, true);
+    return () => window.removeEventListener("keydown", handleZoomShortcuts, true);
+  }, [
+    centerCanvasContent,
+    canvasTabStatus,
+    changeCanvasZoom,
+    fitCanvasContent,
+    updateCanvasZoom,
+  ]);
 
   function snapCanvasPosition(x: number, y: number) {
     const bounds = canvasRef.current?.getBoundingClientRect();
@@ -4122,7 +4339,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       <div
         ref={menuRef}
         id="bottom-left-menu"
-        className={`absolute bottom-2 left-2 flex origin-bottom-left transform-gpu rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[width,height,transform] duration-300 ease-out ${
+        className={`absolute ${
+          canvasRulersVisible ? "bottom-4 left-4" : "bottom-2 left-2"
+        } flex origin-bottom-left transform-gpu rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[width,height,transform,bottom,left] duration-300 ease-out ${
           searchOpen
             ? "h-[70dvh] w-68 scale-100 items-start justify-start"
             : menuOpen
@@ -4309,7 +4528,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
       <div
         ref={toolbarRef}
-        className={`${panelClass} left-1/2 -translate-x-1/2 flex-col-reverse justify-start transition-[height] duration-300 ${
+        className={`${panelClass} ${
+          canvasRulersVisible ? "bottom-4" : "bottom-2"
+        } left-1/2 -translate-x-1/2 flex-col-reverse justify-start transition-[height,bottom] duration-300 ease-out ${
           shapePickerOpen ? "h-20" : commandMenuOpen ? "" : "h-10"
         }`}
         style={
@@ -4528,12 +4749,14 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
       <div
         ref={zoomPanelRef}
-        className="absolute bottom-2 right-2 flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[width,height] duration-300"
+        className={`absolute ${
+          canvasRulersVisible ? "bottom-4 right-4" : "bottom-2 right-2"
+        } flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[width,height,bottom,right] duration-300 ease-out`}
         style={
           zoomCollapsedSize
             ? {
                 width: zoomMenuOpen ? 192 : zoomCollapsedSize.width,
-                height: zoomMenuOpen ? 112 : zoomCollapsedSize.height,
+                height: zoomMenuOpen ? 192 : zoomCollapsedSize.height,
               }
             : undefined
         }
@@ -4546,6 +4769,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           <button
             type="button"
             aria-label="Zoom out"
+            title="Zoom out (⌘ -)"
             disabled={canvasZoom <= MIN_CANVAS_ZOOM}
             className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
             onClick={() => changeCanvasZoom(-1)}
@@ -4566,6 +4790,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           <button
             type="button"
             aria-label="Zoom in"
+            title="Zoom in (⌘ +)"
             disabled={canvasZoom >= MAX_CANVAS_ZOOM}
             className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
             onClick={() => changeCanvasZoom(1)}
@@ -4582,29 +4807,79 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             <button
               type="button"
               role="menuitem"
-              className="rounded-lg px-2 font-semibold capitalize py-2 text-left text-xs hover:bg-white/10"
+              disabled={canvasShapes.length === 0 && canvasImages.length === 0}
+              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
               onClick={() => {
-                updateCanvasZoom(1);
+                centerCanvasContent();
                 setZoomMenuOpen(false);
               }}
             >
-              Zoom to 100%
+              <LocateFixed size={14} aria-hidden="true" />
+              <span>Center canvas</span>
+              <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex gap-2 text-white/50">
+                Shift + C
+              </kbd>
             </button>
             <button
               type="button"
               role="menuitem"
-              className="rounded-lg px-2 font-semibold capitalize py-2 text-left text-xs hover:bg-white/10"
-              onClick={() => setZoomMenuOpen(false)}
+              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10"
+              onClick={() => {
+                setCanvasPan(0, 0, true);
+                setZoomMenuOpen(false);
+              }}
             >
-              Zoom to fit
+              <Crosshair size={14} aria-hidden="true" />
+              <span>Center on origin</span>
+              <kbd className="ml-auto text-[10px] font-sans text-white/50">
+                (0, 0)
+              </kbd>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10"
+              onClick={() => {
+                updateCanvasZoom(1, true);
+                setZoomMenuOpen(false);
+              }}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              <span>Zoom to 100%</span>
+              <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex  text-white/50">
+                <Command size={10} />+ 0
+              </kbd>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={canvasShapes.length === 0 && canvasImages.length === 0}
+              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+              onClick={() => {
+                fitCanvasContent();
+                setZoomMenuOpen(false);
+              }}
+            >
+              <Scan size={14} aria-hidden="true" />
+              <span>Zoom to fit</span>
+              <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex gap-2 text-white/50">
+                Shift + 1
+              </kbd>
             </button>
           </div>
         )}
       </div>
 
-      <Sidebar isOpen={sidebarOpen} />
+      <Sidebar
+        isOpen={sidebarOpen}
+        rulersVisible={canvasRulersVisible}
+      />
 
-      <div className="absolute left-2 top-2 z-20 flex items-center gap-1 rounded-xl bg-[#333] p-1 text-white">
+      <div
+        className={`absolute ${
+          canvasRulersVisible ? "left-3 top-3.5" : "left-2 top-2"
+        } z-20 flex items-center gap-1 rounded-xl bg-[#333] p-1 text-white transition-[top,left] duration-300 ease-out`}
+      >
         <Link
           href="/projects"
           onNavigate={(event) => {
@@ -4687,7 +4962,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           <UserAvatar className="text-xs uppercase text-black/60" />
         </button>
       </div>
-      <div className="absolute right-2 top-2 flex items-center gap-1 rounded-xl bg-[#333] p-1 text-white">
+      <div
+        className={`absolute ${
+          canvasRulersVisible ? "right-4 top-3.5" : "right-2 top-2"
+        } flex items-center gap-1 rounded-xl bg-[#333] p-1 text-white transition-[top,right] duration-300 ease-out`}
+      >
         <button
           type="button"
           aria-label="Undo"
@@ -4727,7 +5006,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       </div>
       <Suspense fallback={null}>
         <ProjectLastViewed projectId={projectId} />
-        <OpenedProject projectId={projectId} />
+        <OpenedProject
+          projectId={projectId}
+          rulersVisible={canvasRulersVisible}
+        />
       </Suspense>
       {isLinkImportOpen && (
         <AnimatedModal
@@ -4978,6 +5260,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           )}
         </AnimatedModal>
       )}
+      <CanvasTabGuard onStatusChange={setCanvasTabStatus} />
     </main>
   );
 }

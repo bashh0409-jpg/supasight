@@ -14,8 +14,10 @@ import { useNotifications } from "./NotificationProvider";
 
 export default function OpenedProject({
   projectId,
+  rulersVisible,
 }: {
   projectId: string | null;
+  rulersVisible: boolean;
 }) {
   const { notify } = useNotifications();
   const [project, setProject] = useState<{
@@ -133,7 +135,11 @@ export default function OpenedProject({
 
   return (
     <>
-      <div className="absolute left-1/2 top-2 z-50 w-fit -translate-x-1/2">
+      <div
+        className={`absolute left-1/2 ${
+          rulersVisible ? "top-4" : "top-2"
+        } z-50 w-fit -translate-x-1/2 transition-[top] duration-300 ease-out`}
+      >
         <button
           type="button"
           aria-label={
@@ -153,7 +159,7 @@ export default function OpenedProject({
             setFailure(null);
             setEditingProjectId(project.id);
           }}
-          className="flex max-w-64 items-center gap-2 rounded bg-black/1 p-1 px-2 text-xs font-semibold hover:bg-black/15 hover:mute focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-default"
+          className="flex max-w-64 items-center gap-2 rounded p-1 px-2 text-xs font-semibold hover:bg-black/15 hover:mute focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-default"
         >
           {isLoadingProject ? (
             <span
@@ -192,11 +198,11 @@ export default function OpenedProject({
             >
             <h2
               id={`rename-opened-project-title-${projectId}`}
-              className="my-2 px-2 text-xs font-semibold leading-tight"
+              className="my-2 text-xs font-semibold leading-tight"
             >
               Rename {title}
             </h2>
-            <p className="my-2 px-2 text-xs font-semibold leading-tight text-black/50">
+            <p className="my-2  text-xs font-semibold leading-tight text-black/50">
               This will be the name of your project and will be visible to
               anyone you share it with.
             </p>

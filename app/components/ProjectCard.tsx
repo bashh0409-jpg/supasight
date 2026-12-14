@@ -441,13 +441,13 @@ const ProjectCard = ({
             >
               <p
                 role="alert"
-                className="px-2 my-2 text-xs leading-tight  font-semibold tect-center"
+                className=" my-2 text-xs leading-tight  font-semibold tect-center"
               >
                 Rename {currentTitle}
               </p>
               <p
                 role="alert"
-                className="px-2 my-2 text-xs leading-tight mute font-semibold tect-center"
+                className=" my-2 text-xs leading-tight mute font-semibold tect-center"
               >
                 This will be the name of your project and will be visible to
                 anyone you share it with.
