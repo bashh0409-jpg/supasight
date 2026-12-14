@@ -2,6 +2,14 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  async rewrites() {
+    return [
+      {
+        source: "/p/:projectRef",
+        destination: "/ib?projectRef=:projectRef",
+      },
+    ];
+  },
   experimental: {
     agentFeedback: true,
   },

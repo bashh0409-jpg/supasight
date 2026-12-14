@@ -27,6 +27,9 @@ import {
   renameProject,
   type ProjectMenuAction,
 } from "@/app/projects/actions";
+import { MAX_PROJECT_NAME_LENGTH } from "@/app/projects/constants";
+import { createProjectUrl } from "@/app/projects/project-url";
+import { useNotifications } from "./NotificationProvider";
 import { useProjectTransition } from "./ProjectTransition";
 
 export interface WorkProject {
@@ -47,6 +50,7 @@ const ProjectCard = ({
   isOwner,
 }: WorkProject) => {
   const router = useRouter();
+  const { notify } = useNotifications();
   const { showProjectTransition } = useProjectTransition();
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -60,7 +64,6 @@ const ProjectCard = ({
     ProjectMenuAction | "rename" | null
   >(null);
   const [error, setError] = useState<string | null>(null);
-  const [linkCopied, setLinkCopied] = useState(false);
   const [menuPlacement, setMenuPlacement] = useState<"above" | "below">(
     "below",
   );
@@ -69,8 +72,8 @@ const ProjectCard = ({
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const projectHref = `/c?projectId=${encodeURIComponent(id)}`;
   const currentTitle = projectUpdates.title ?? title;
+  const projectHref = createProjectUrl(currentTitle, id);
   const isPinned = projectUpdates.isPinned ?? initialIsPinned;
 
   useEffect(() => {
@@ -146,6 +149,37 @@ const ProjectCard = ({
           isPinned: result.isPinned,
         }));
       }
+      const actionNotifications: Record<
+        ProjectMenuAction,
+        { title: string; message: string }
+      > = {
+        pin: {
+          title: "Project pinned",
+          message: `“${currentTitle}” is now pinned.`,
+        },
+        unpin: {
+          title: "Project unpinned",
+          message: `“${currentTitle}” is no longer pinned.`,
+        },
+        duplicate: {
+          title: "Project duplicated",
+          message: `“${currentTitle}” was duplicated.`,
+        },
+        archive: {
+          title: "Project archived",
+          message: `“${currentTitle}” was moved to the archive.`,
+        },
+        unarchive: {
+          title: "Project restored",
+          message: `“${currentTitle}” was restored from the archive.`,
+        },
+        delete: {
+          title: "Project deleted",
+          message: `“${currentTitle}” was deleted.`,
+        },
+      };
+      const notification = actionNotifications[action];
+      notify(notification.title, notification.message);
       setMenuOpen(false);
       router.refresh();
     } catch (actionError) {
@@ -162,7 +196,7 @@ const ProjectCard = ({
       await navigator.clipboard.writeText(
         new URL(projectHref, window.location.origin).toString(),
       );
-      setLinkCopied(true);
+      notify("Link copied", "The project link was copied to your clipboard.");
     } catch (copyError) {
       console.error("Could not copy project link:", copyError);
       setError(
@@ -189,6 +223,7 @@ const ProjectCard = ({
 
       const renamedTitle = result.title;
       setProjectUpdates((current) => ({ ...current, title: renamedTitle }));
+      notify("Project renamed", `The project is now called “${renamedTitle}”.`);
       requestClose();
       router.refresh();
     } catch (renameError) {
@@ -262,7 +297,6 @@ const ProjectCard = ({
             aria-expanded={menuOpen}
             onClick={() => {
               setError(null);
-              setLinkCopied(false);
               setMenuOpen((open) => !open);
             }}
             className="flex h-7 w-7 items-center justify-center rounded-md text-black/50 transition hover:bg-black/5 hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/20"
@@ -280,9 +314,7 @@ const ProjectCard = ({
                   : { maxHeight: `${menuMaxHeight}px` }
               }
               className={`absolute right-0 z-10 flex w-36 flex-col gap-1 overflow-y-auto overscroll-contain rounded-lg border border-black/10 bg-white p-1 text-xs font-medium text-black shadow-lg ${
-                menuPlacement === "above"
-                  ? "bottom-full mb-1"
-                  : "top-full mt-1"
+                menuPlacement === "above" ? "bottom-full mb-1" : "top-full mt-1"
               }`}
             >
               {isOwner && (
@@ -304,7 +336,7 @@ const ProjectCard = ({
                 onClick={() => void handleCopyProjectLink()}
                 className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-black/10"
               >
-                <Copy size={12} /> {linkCopied ? "Link copied" : "Copy link"}
+                <Copy size={12} /> Copy link
               </button>
               {isOwner && (
                 <button
@@ -356,7 +388,9 @@ const ProjectCard = ({
                     role="menuitem"
                     disabled={pendingAction !== null}
                     onClick={() =>
-                      void handleMenuAction(isArchived ? "unarchive" : "archive")
+                      void handleMenuAction(
+                        isArchived ? "unarchive" : "archive",
+                      )
                     }
                     className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-black/10 disabled:opacity-50"
                   >
@@ -405,62 +439,62 @@ const ProjectCard = ({
               onSubmit={(event) => void handleRename(event, requestClose)}
               className="modal-dialog w-full max-w-72 rounded-2xl border border-black/10 bg-white p-2 text-xs font-medium text-black shadow-xl"
             >
-            <p
-              role="alert"
-              className="px-2 my-2 text-xs leading-tight  font-semibold tect-center"
-            >
-              Rename {currentTitle}
-            </p>
-            <p
-              role="alert"
-              className="px-2 my-2 text-xs leading-tight mute font-semibold tect-center"
-            >
-              This will be the name of your project and will be visible to
-              anyone you share it with.
-            </p>
-
-            <input
-              ref={renameInputRef}
-              id={`rename-project-input-${id}`}
-              type="text"
-              value={draftTitle}
-              maxLength={120}
-              required
-              disabled={pendingAction === "rename" || isClosing}
-              onChange={(event) => setDraftTitle(event.target.value)}
-              className="mt-1 h-7 w-full rounded-md font-semibold bg-black/10 px-2 text-xs outline-none focus:border-black/60 focus:ring-2 focus:ring-black/15 disabled:opacity-50"
-            />
-
-            {error && (
               <p
                 role="alert"
-                className="px-2 pt-2 text-[10px] leading-4 text-red-600"
+                className="px-2 my-2 text-xs leading-tight  font-semibold tect-center"
               >
-                {error}
+                Rename {currentTitle}
               </p>
-            )}
-            <div className="mt-2 flex w-full justify-between gap-1 pt-2">
-              <button
-                type="button"
+              <p
+                role="alert"
+                className="px-2 my-2 text-xs leading-tight mute font-semibold tect-center"
+              >
+                This will be the name of your project and will be visible to
+                anyone you share it with.
+              </p>
+
+              <input
+                ref={renameInputRef}
+                id={`rename-project-input-${id}`}
+                type="text"
+                value={draftTitle}
+                maxLength={MAX_PROJECT_NAME_LENGTH}
+                required
                 disabled={pendingAction === "rename" || isClosing}
-                onClick={requestClose}
-                className="h-7 rounded px-2 w-full text-xs font-medium text-black/60 bg-black/10 hover:bg-black/20 hover:text-black disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={
-                  pendingAction === "rename" ||
-                  isClosing ||
-                  !draftTitle.trim() ||
-                  draftTitle.trim() === currentTitle
-                }
-                className="h-7 rounded w-full bg-black px-3 text-xs font-medium text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {pendingAction === "rename" ? "Saving..." : "Save"}
-              </button>
-            </div>
+                onChange={(event) => setDraftTitle(event.target.value)}
+                className="mt-1 h-7 w-full rounded-md font-semibold bg-black/10 px-2 text-xs outline-none focus:border-black/60 focus:ring-2 focus:ring-black/15 disabled:opacity-50"
+              />
+
+              {error && (
+                <p
+                  role="alert"
+                  className="px-2 pt-2 text-[10px] leading-4 text-red-600"
+                >
+                  {error}
+                </p>
+              )}
+              <div className="mt-2 flex w-full justify-between gap-1 pt-2">
+                <button
+                  type="button"
+                  disabled={pendingAction === "rename" || isClosing}
+                  onClick={requestClose}
+                  className="h-7 rounded font-semibold px-2 w-full text-xs text-black/60 bg-black/10 hover:bg-black/20 hover:text-black disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    pendingAction === "rename" ||
+                    isClosing ||
+                    !draftTitle.trim() ||
+                    draftTitle.trim() === currentTitle
+                  }
+                  className="h-7 rounded font-semibold w-full bg-black px-3 text-xs  text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {pendingAction === "rename" ? "Saving..." : "Save"}
+                </button>
+              </div>
             </form>
           )}
         </AnimatedModal>

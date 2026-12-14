@@ -1,4 +1,5 @@
 const NOTES_STORAGE_KEY = "supasight:project-notes";
+const NOTES_MIGRATION_KEY_PREFIX = "supasight:notes-migrated:";
 
 export type Note = {
   id: string;
@@ -12,9 +13,7 @@ export type NotesSnapshot = {
   error: string | null;
 };
 
-const serverSnapshot: NotesSnapshot = { notes: [], error: null };
 let clientSnapshot: NotesSnapshot | null = null;
-const listeners = new Set<() => void>();
 
 function isNote(value: unknown): value is Note {
   if (!value || typeof value !== "object") return false;
@@ -33,7 +32,7 @@ export function getNotesSnapshot() {
     try {
       const saved = window.localStorage.getItem(NOTES_STORAGE_KEY);
       if (!saved) {
-        clientSnapshot = serverSnapshot;
+        clientSnapshot = { notes: [], error: null };
       } else {
         let parsed: unknown;
         try {
@@ -84,84 +83,33 @@ export function getNotesSnapshot() {
   return clientSnapshot;
 }
 
-export function getServerNotesSnapshot() {
-  return serverSnapshot;
-}
-
-function notifyListeners() {
-  listeners.forEach((notify) => notify());
-}
-
-export function subscribeToNotes(listener: () => void) {
-  listeners.add(listener);
-
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key !== NOTES_STORAGE_KEY && event.key !== null) return;
-    try {
-      const saved = event.newValue;
-      const parsed = saved ? JSON.parse(saved) : [];
-      if (!Array.isArray(parsed) || !parsed.every(isNote)) {
-        throw new Error("Saved notes have an invalid format.");
-      }
-      clientSnapshot = { notes: parsed, error: null };
-    } catch (storageError) {
-      console.error("Could not sync saved notes.", storageError);
-      clientSnapshot = {
-        notes: clientSnapshot?.notes ?? [],
-        error: "Saved notes could not be synced from another tab.",
-      };
-    }
-    notifyListeners();
-  };
-
-  window.addEventListener("storage", handleStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", handleStorage);
-  };
-}
-
-function saveNotes(notes: Note[]) {
-  const sortedNotes = [...notes].sort(
-    (first, second) =>
-      new Date(second.updatedAt).getTime() -
-      new Date(first.updatedAt).getTime(),
-  );
-
+export function getPendingLegacyNotes(userId: string) {
   try {
-    window.localStorage.setItem(
-      NOTES_STORAGE_KEY,
-      JSON.stringify(sortedNotes),
-    );
-    clientSnapshot = { notes: sortedNotes, error: null };
+    if (window.localStorage.getItem(`${NOTES_MIGRATION_KEY_PREFIX}${userId}`)) {
+      return { notes: [], error: null };
+    }
   } catch (storageError) {
-    console.error("Could not save notes.", storageError);
-    clientSnapshot = {
-      notes: sortedNotes,
-      error: "Notes changed but could not be saved in this browser.",
+    console.error("Could not check note migration status.", storageError);
+    return {
+      notes: [],
+      error: "Could not check whether saved browser notes were migrated.",
     };
   }
 
-  notifyListeners();
+  return getNotesSnapshot();
 }
 
-export function createNote(title: string, content: string) {
-  const note: Note = {
-    id: crypto.randomUUID(),
-    title,
-    content,
-    updatedAt: new Date().toISOString(),
-  };
-  saveNotes([...getNotesSnapshot().notes, note]);
-  return note;
-}
-
-export function updateNote(noteId: string, title: string, content: string) {
-  const notes = getNotesSnapshot().notes.map((note) =>
-    note.id === noteId
-      ? { ...note, title, content, updatedAt: new Date().toISOString() }
-      : note,
-  );
-  saveNotes(notes);
-  return getNotesSnapshot().error;
+export function completeLegacyNotesMigration(userId: string) {
+  try {
+    window.localStorage.setItem(
+      `${NOTES_MIGRATION_KEY_PREFIX}${userId}`,
+      "true",
+    );
+    window.localStorage.removeItem(NOTES_STORAGE_KEY);
+    clientSnapshot = { notes: [], error: null };
+    return null;
+  } catch (storageError) {
+    console.error("Could not clear migrated browser notes.", storageError);
+    return "Notes were imported, but the local copies could not be cleared.";
+  }
 }

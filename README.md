@@ -31,7 +31,30 @@ Email sign-in uses a passwordless link. Successful OAuth and email sign-ins retu
 
 ## Project storage
 
-Run [`supabase/projects.sql`](./supabase/projects.sql) once in the Supabase SQL Editor to create the projects table. Apply each file in [`supabase/migrations/`](./supabase/migrations/) in timestamp order. Run [`20261212135400_project_sharing.sql`](./supabase/migrations/20261212135400_project_sharing.sql) to add project sharing. Owners can keep projects private, allow all signed-in users to view them, or allow specific signed-in accounts by email. Email sharing does not send invitations; recipients must sign in with an allowed address.
+Run [`supabase/projects.sql`](./supabase/projects.sql) in the Supabase SQL Editor to create or update the projects table schema; it is safe to rerun. Apply each file in [`supabase/migrations/`](./supabase/migrations/) in timestamp order. Run [`20261212135400_project_sharing.sql`](./supabase/migrations/20261212135400_project_sharing.sql) to add project sharing. Owners can keep projects private, allow all signed-in users to view them, or allow specific signed-in accounts by email. Email sharing does not send invitations; recipients must sign in with an allowed address.
+
+[`20261213112500_project_canvas_state.sql`](./supabase/migrations/20261213112500_project_canvas_state.sql) saves project shapes, link cards, pan and zoom, and grid settings. Canvas image files and their positions are stored separately.
+
+[`20261213114000_canvas_image_details.sql`](./supabase/migrations/20261213114000_canvas_image_details.sql) adds image file-size metadata for the canvas details dialog and backfills existing images from Storage metadata when available.
+
+[`20261213125000_canvas_image_sources.sql`](./supabase/migrations/20261213125000_canvas_image_sources.sql) enables adding direct HTTPS image URLs to a project canvas and saves each original source URL.
+
+[`20261213133400_canvas_image_downloads.sql`](./supabase/migrations/20261213133400_canvas_image_downloads.sql) allows URL-imported images to be stored in the project image bucket while retaining their original source URL. The authenticated server download route supports direct public HTTPS image URLs without requiring browser CORS; website pages, private hosts, and images over 10 MB are not supported.
+
+[`20261213160000_canvas_video_media.sql`](./supabase/migrations/20261213160000_canvas_video_media.sql) allows short MP4/WebM videos on the canvas (up to 50 MB).
+
+New canvas uploads use a private Cloudflare R2 bucket. Apply [`20261214014500_canvas_media_r2.sql`](./supabase/migrations/20261214014500_canvas_media_r2.sql), create an R2 S3 API token with read/write access to the bucket, and set the four required `CLOUDFLARE_R2_*` values from `.env.example`. For a jurisdiction-specific bucket, also set `CLOUDFLARE_R2_ENDPOINT` to its S3 endpoint (for example, `https://<ACCOUNT_ID>.eu.r2.cloudflarestorage.com` for EU). Existing Supabase Storage files remain readable; only new uploads go to R2.
+
+Configure the R2 bucket's CORS policy to allow `PUT`, `GET`, and `HEAD` from `http://localhost:3000` and the deployed app origin, with `Content-Type`, `Content-Length`, and `Range` allowed request headers (or `*`). Keep the bucket private and the R2 credentials server-side. The application issues short-lived signed URLs after checking the signed-in user's access to the project.
+
+### Media imports
+
+Paste a supported page URL onto the canvas (or use **Import media**) to pull the largest available files:
+
+- **URL import:** Pinterest (pins, carousels, video), Instagram (carousels, reels), Behance (whole project), X (photos, video), LinkedIn, Threads, Facebook, Reddit, Giphy, DeviantArt, Flickr, Tumblr, Awwwards, Pexels
+- **Drag the picture itself:** Dribbble, Unsplash, ArtStation, Are.na (these sites refuse app imports)
+
+Instagram, X, Facebook, Reddit, Tumblr, Threads, and Pinterest video need a local [Cobalt](https://github.com/imputnet/cobalt) instance. Run it with Docker, then set `COBALT_API_URL=http://127.0.0.1:9000/` in `.env.local` and restart the dev server. `COBALT_API_KEY` is only needed if that instance requires an API key.
 
 ## Learn More
 

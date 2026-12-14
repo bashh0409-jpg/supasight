@@ -1,11 +1,56 @@
 "use server";
 
+import { randomInt } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { MAX_PROJECT_NAME_LENGTH } from "./constants";
+
+const PROJECT_NAME_ADJECTIVES = [
+  "Amber",
+  "Blue",
+  "Electric",
+  "Fable",
+  "Golden",
+  "Lucent",
+  "Moonlit",
+  "Mossy",
+  "Paper",
+  "Quiet",
+  "Secret",
+  "Starry",
+  "Twilight",
+  "Velvet",
+  "Wild",
+];
+const PROJECT_NAME_NOUNS = [
+  "Archive",
+  "Atelier",
+  "Daydream",
+  "Gallery",
+  "Garden",
+  "Keepsake",
+  "Meadow",
+  "Orchard",
+  "Palette",
+  "Postcard",
+  "Reverie",
+  "Solstice",
+  "Sketchbook",
+  "Stillwater",
+  "Wildflower",
+];
+
+function getRandomProjectTitle() {
+  const adjective =
+    PROJECT_NAME_ADJECTIVES[randomInt(PROJECT_NAME_ADJECTIVES.length)];
+  const noun = PROJECT_NAME_NOUNS[randomInt(PROJECT_NAME_NOUNS.length)];
+  return `${adjective} ${noun}`;
+}
 
 export type CreateProjectState = {
   error: string | null;
   projectId?: string;
+  projectTitle?: string;
 };
 
 export type ProjectNameResult = {
@@ -92,11 +137,12 @@ export async function createProject(
     return { error: "Please sign in again before creating a project." };
   }
 
+  const projectTitle = getRandomProjectTitle();
   const { data: project, error } = await supabase
     .from("projects")
     .insert({
       user_id: user.id,
-      title: "Untitled",
+      title: projectTitle,
     })
     .select("id")
     .single();
@@ -120,7 +166,7 @@ export async function createProject(
   }
 
   revalidatePath("/projects");
-  return { error: null, projectId: project.id };
+  return { error: null, projectId: project.id, projectTitle };
 }
 
 export async function updateProjectLastViewed(projectId: string): Promise<{
@@ -386,10 +432,10 @@ export async function renameProject(
   if (!normalizedTitle) {
     return { title: null, error: "Project name cannot be empty." };
   }
-  if (normalizedTitle.length > 120) {
+  if (normalizedTitle.length > MAX_PROJECT_NAME_LENGTH) {
     return {
       title: null,
-      error: "Project names must be 120 characters or fewer.",
+      error: `Project names must be ${MAX_PROJECT_NAME_LENGTH} characters or fewer.`,
     };
   }
 
@@ -480,9 +526,13 @@ export async function performProjectMenuAction(
       };
     }
 
+    const duplicateSuffix = " (copy)";
     const { error: insertError } = await supabase.from("projects").insert({
       user_id: user.id,
-      title: `${original.title.slice(0, 114)} (copy)`,
+      title: `${original.title.slice(
+        0,
+        MAX_PROJECT_NAME_LENGTH - duplicateSuffix.length,
+      )}${duplicateSuffix}`,
     });
 
     if (insertError) {

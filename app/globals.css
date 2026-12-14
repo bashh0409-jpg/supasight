@@ -34,6 +34,15 @@ body {
   display: none;
 }
 
+.notification-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.notification-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 button, a {
   cursor: pointer;
   transition: all 0.2s ease-in-out;

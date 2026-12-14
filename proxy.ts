@@ -12,7 +12,10 @@ function copyAuthCookies(source: NextResponse, target: NextResponse) {
 }
 
 export async function proxy(request: NextRequest) {
+  const isSignInRequest = request.nextUrl.pathname === "/signin";
+
   if (!isSupabaseConfigured()) {
+    if (isSignInRequest) return NextResponse.next();
     return NextResponse.redirect(
       new URL("/signin?error=setup", request.url),
     );
@@ -45,6 +48,7 @@ export async function proxy(request: NextRequest) {
   const { data, error } = await supabase.auth.getClaims();
 
   if (error) {
+    if (isSignInRequest) return response;
     const signIn = NextResponse.redirect(
       new URL("/signin?error=setup", request.url),
     );
@@ -53,6 +57,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (!data?.claims) {
+    if (isSignInRequest) return response;
     const signIn = NextResponse.redirect(
       new URL("/signin?auth=setup", request.url),
     );
@@ -60,9 +65,17 @@ export async function proxy(request: NextRequest) {
     return signIn;
   }
 
+  if (isSignInRequest) {
+    const projects = NextResponse.redirect(
+      new URL("/projects", request.url),
+    );
+    copyAuthCookies(response, projects);
+    return projects;
+  }
+
   return response;
 }
 
 export const config = {
-  matcher: ["/c/:path*", "/projects/:path*"],
+  matcher: ["/c/:path*", "/projects/:path*", "/signin/:path*"],
 };

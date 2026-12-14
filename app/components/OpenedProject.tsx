@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import {
   useEffect,
   useRef,
@@ -9,10 +8,16 @@ import {
   type FormEvent,
 } from "react";
 import { getProjectTitle, renameProject } from "@/app/projects/actions";
+import { MAX_PROJECT_NAME_LENGTH } from "@/app/projects/constants";
 import AnimatedModal from "./AnimatedModal";
+import { useNotifications } from "./NotificationProvider";
 
-export default function OpenedProject() {
-  const projectId = useSearchParams().get("projectId");
+export default function OpenedProject({
+  projectId,
+}: {
+  projectId: string | null;
+}) {
+  const { notify } = useNotifications();
   const [project, setProject] = useState<{
     id: string;
     title: string;
@@ -35,7 +40,7 @@ export default function OpenedProject() {
       : hasProject
         ? project.title
         : error
-          ? "Project unavailable"
+          ? "Unavailable"
           : "";
   const isEditing = projectId !== null && editingProjectId === projectId;
 
@@ -100,6 +105,7 @@ export default function OpenedProject() {
           }
 
           setProject({ id: projectId, title: result.title, canEdit: true });
+          notify("Project renamed", `The project is now called “${result.title}”.`);
           requestClose();
           setFailure(null);
         })
@@ -135,7 +141,7 @@ export default function OpenedProject() {
             setFailure(null);
             setEditingProjectId(project.id);
           }}
-          className="flex max-w-64 items-center gap-2 rounded bg-black/1 p-1 px-2 text-xs font-semibold capitalize hover:bg-black/15 hover:text-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-default"
+          className="flex max-w-64 items-center gap-2 rounded bg-black/1 p-1 px-2 text-xs font-semibold hover:bg-black/15 hover:mute focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-default"
         >
           {isLoadingProject ? (
             <span
@@ -152,7 +158,7 @@ export default function OpenedProject() {
         {error && !isEditing && (
         <p
           role="alert"
-          className="absolute left-1/2 top-full mt-1 w-max max-w-72 -translate-x-1/2 rounded bg-red-700 px-2 py-1 text-center text-xs font-medium text-white shadow-lg"
+          className="absolute left-1/2 top-full w-max max-w-72 -translate-x-1/2 rounded bg-red-700 px-2 py-1 text-center text-xs font-semibold text-white shadow-lg"
         >
           {error}
         </p>
@@ -189,7 +195,7 @@ export default function OpenedProject() {
               aria-label="Project name"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              maxLength={120}
+              maxLength={MAX_PROJECT_NAME_LENGTH}
               required
               disabled={isPending || isClosing}
               className="mt-1 h-7 w-full rounded-md bg-black/10 px-2 text-xs font-semibold outline-none focus:border-black/60 focus:ring-2 focus:ring-black/15 disabled:opacity-50"
@@ -207,7 +213,7 @@ export default function OpenedProject() {
                 type="button"
                 disabled={isPending || isClosing}
                 onClick={requestClose}
-                className="h-7 w-full rounded bg-black/10 px-2 text-xs font-medium text-black/60 hover:bg-black/20 hover:text-black disabled:opacity-50"
+                className="h-7 w-full rounded bg-black/10 px-2 text-xs font-semibold text-black/60 hover:bg-black/20 hover:text-black disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -216,7 +222,7 @@ export default function OpenedProject() {
                 disabled={
                   isPending || isClosing || !draft.trim() || draft.trim() === title
                 }
-                className="h-7 w-full rounded bg-black px-3 text-xs font-medium text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-7 w-full rounded bg-black px-3 text-xs font-semibold text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isPending ? "Saving..." : "Save"}
               </button>

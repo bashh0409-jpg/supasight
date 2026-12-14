@@ -1,13 +1,16 @@
 create table if not exists public.projects (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
-  title text not null default 'Untitled project'
+  title text not null default 'Inspiration board'
     check (length(btrim(title)) > 0),
   is_pinned boolean not null default false,
   archived_at timestamptz,
   last_viewed_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+alter table public.projects
+  alter column title set default 'Inspiration board';
 
 alter table public.projects
   add column if not exists is_pinned boolean not null default false,

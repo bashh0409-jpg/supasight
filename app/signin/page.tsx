@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import SignInForm from "./SignInForm";
+import SignInBackground from "./SignInBackground";
 
 export default function SignInPage({ searchParams }: PageProps<"/signin">) {
   const isConfigured = isSupabaseConfigured();
@@ -41,8 +42,9 @@ async function SignInContent({
 
 function SignInFallback() {
   return (
-    <main className="flex min-h-screen w-full flex-col items-center justify-center bg-black px-4 font-sans antialiased">
-      <div className="flex w-full max-w-[300px] flex-col items-center text-center">
+    <main className="relative isolate flex min-h-screen w-full flex-col items-center justify-center bg-black px-4 font-sans antialiased">
+      <SignInBackground />
+      <div className="relative z-10 flex w-full max-w-[300px] flex-col items-center text-center">
         <h1 className="text-xl font-medium leading-tight tracking-tighter text-zinc-50">
           Welcome to Supasight
         </h1>

@@ -6,6 +6,7 @@ import {
   saveProjectSharingSettings,
   type ProjectShareMode,
 } from "@/app/projects/actions";
+import { useNotifications } from "./NotificationProvider";
 import AnimatedModal from "./AnimatedModal";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -19,6 +20,7 @@ export default function ShareProjectModal({
   projectTitle: string;
   onClose: () => void;
 }) {
+  const { notify } = useNotifications();
   const [mode, setMode] = useState<ProjectShareMode>("private");
   const [emails, setEmails] = useState<string[]>([]);
   const [emailDraft, setEmailDraft] = useState("");
@@ -100,6 +102,10 @@ export default function ShareProjectModal({
         return;
       }
 
+      notify(
+        "Sharing settings updated",
+        `Sharing settings for “${projectTitle}” were updated.`,
+      );
       requestClose();
     } catch (saveError: unknown) {
       console.error("Could not save project sharing settings:", saveError);

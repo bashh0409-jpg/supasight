@@ -1,11 +1,13 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { updateProjectLastViewed } from "./actions";
 
-export default function ProjectLastViewed() {
-  const projectId = useSearchParams().get("projectId");
+export default function ProjectLastViewed({
+  projectId,
+}: {
+  projectId: string | null;
+}) {
   const [failure, setFailure] = useState<{
     projectId: string;
     message: string;
@@ -45,7 +47,7 @@ export default function ProjectLastViewed() {
   return (
     <p
       role="alert"
-      className="fixed right-4 top-4 z-[100] max-w-sm rounded-lg bg-red-700 px-3 py-2 text-xs font-medium text-white shadow-lg"
+      className="fixed hidden right-4 top-4 z-[100] max-w-sm rounded-lg bg-red-700 px-3 py-2 text-xs font-medium text-white shadow-lg"
     >
       {error}
     </p>

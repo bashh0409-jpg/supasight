@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 type AnimatedModalProps = {
   children: (requestClose: () => void, isClosing: boolean) => ReactNode;
@@ -28,7 +29,9 @@ export default function AnimatedModal({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [requestClose]);
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
     <div
       data-state={isClosing ? "closing" : "open"}
       onMouseDown={(event) => {
@@ -37,11 +40,12 @@ export default function AnimatedModal({
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && isClosing) onClose();
       }}
-      className={`modal-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-black/10 p-4 backdrop-blur-sm ${
+      className={`modal-backdrop fixed inset-0 z-[1000] flex items-center justify-center bg-black/10 p-4 backdrop-blur-sm ${
         isClosing ? "modal-backdrop-exit pointer-events-none" : "modal-backdrop-enter"
       }`}
     >
       {children(requestClose, isClosing)}
-    </div>
+    </div>,
+    document.body,
   );
 }
