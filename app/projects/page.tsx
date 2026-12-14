@@ -9,7 +9,6 @@ import CreateProjectButton from "./CreateProjectButton";
 import CreateNoteButton from "./CreateNoteButton";
 import NotesContent from "./NotesContent";
 import ProjectsSkeleton from "./ProjectsSkeleton";
-import ProfileSettings from "./ProfileSettings";
 import ProjectNavigation from "./ProjectNavigation";
 import NotificationPanel from "./NotificationPanel";
 import { createPageMetadata } from "../metadata";
@@ -33,9 +32,7 @@ export async function generateMetadata({
       ? "Notes"
       : view === "archive"
         ? "Archive"
-        : view === "settings"
-          ? "Settings"
-          : "Projects";
+        : "Projects";
 
   return createPageMetadata(
     title,
@@ -208,14 +205,11 @@ async function ProjectsContent({
   );
 }
 
-async function ProjectsPageContent({
+function ProjectsPageContent({
   searchParams,
 }: {
   searchParams: PageProps<"/projects">["searchParams"];
 }) {
-  const { view } = await searchParams;
-  if (view === "settings") return <ProfileSettings />;
-
   return (
     <main className="flex min-h-screen w-full bg-white font-sans text-black">
       <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-black/10 bg-white p-3 md:w-70 md:p-4">

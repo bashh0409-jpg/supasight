@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -318,8 +319,13 @@ export function CanvasRulers({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hoveredRuler, setHoveredRuler] =
     useState<HoveredCanvasRuler | null>(null);
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      visible ? subscribeToCanvasRulerTransform(listener) : () => {},
+    [visible],
+  );
   const transform = useSyncExternalStore(
-    subscribeToCanvasRulerTransform,
+    subscribe,
     getCanvasRulerTransformSnapshot,
     getCanvasRulerTransformServerSnapshot,
   );
@@ -367,7 +373,6 @@ export function CanvasRulers({
   }
 
   useEffect(() => {
-    if (!visible) return;
     const ruler = rulerRef.current;
     if (!ruler) return;
 
@@ -382,9 +387,7 @@ export function CanvasRulers({
     });
     observer.observe(ruler);
     return () => observer.disconnect();
-  }, [visible]);
-
-  if (!visible) return null;
+  }, []);
 
   const horizontalTicks = getCanvasRulerTicks(
     size.width,
@@ -455,14 +458,16 @@ export function CanvasRulers({
     axis: HoveredCanvasRuler["axis"],
     edge: HoveredCanvasRuler["edge"],
   ) =>
-    hoveredRuler?.axis === axis && hoveredRuler.edge === edge
+    visible && hoveredRuler?.axis === axis && hoveredRuler.edge === edge
       ? hoveredRuler.position
       : null;
   return (
     <div
       ref={rulerRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-30 select-none"
+      className={`pointer-events-none absolute inset-0 z-30 origin-center select-none transition-[opacity,scale] duration-300 ease-out motion-reduce:transition-none ${
+        visible ? "scale-100 opacity-100" : "scale-[0.985] opacity-0"
+      }`}
     >
 
       {size.width > 0 && size.height > 0 && (
@@ -482,7 +487,7 @@ export function CanvasRulers({
               width={size.width}
               height={RULER_HOVER_BAND}
               fill="transparent"
-              pointerEvents="all"
+              pointerEvents={visible ? "all" : "none"}
               className="cursor-pointer"
             />
             <rect
@@ -491,7 +496,7 @@ export function CanvasRulers({
               width={size.width}
               height={RULER_HOVER_BAND}
               fill="transparent"
-              pointerEvents="all"
+              pointerEvents={visible ? "all" : "none"}
               className="cursor-pointer"
             />
             <rect
@@ -500,7 +505,7 @@ export function CanvasRulers({
               width={RULER_HOVER_BAND}
               height={size.height}
               fill="transparent"
-              pointerEvents="all"
+              pointerEvents={visible ? "all" : "none"}
               className="cursor-pointer"
             />
             <rect
@@ -509,7 +514,7 @@ export function CanvasRulers({
               width={RULER_HOVER_BAND}
               height={size.height}
               fill="transparent"
-              pointerEvents="all"
+              pointerEvents={visible ? "all" : "none"}
               className="cursor-pointer"
             />
           </g>
@@ -518,7 +523,7 @@ export function CanvasRulers({
               d={framePath}
               fill="none"
               className="stroke-zinc-300/60 dark:stroke-zinc-700/60"
-              strokeWidth={1}
+              strokeWidth={0}
             />
           )}
           {horizontalTicks.map((tick) => (

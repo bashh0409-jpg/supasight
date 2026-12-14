@@ -56,7 +56,7 @@ function SignInFallback() {
           Welcome to Supasight
         </h1>
         <p className="text-xl font-medium leading-tight tracking-tighter text-zinc-400">
-          The web design tool
+          A space for ideas.
         </p>
         <div
           role="status"

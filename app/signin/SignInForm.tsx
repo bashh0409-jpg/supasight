@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { requestEmailLink, startOAuthSignIn } from "@/app/auth/actions";
 import SignInBackground from "./SignInBackground";
+import Link from "next/link";
 
 const primaryButton =
   "flex h-8 w-full items-center justify-center gap-2 rounded-md bg-white text-sm font-semibold text-black transition hover:bg-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-black active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50";
@@ -105,14 +106,16 @@ export default function SignInForm({
           Welcome to Supasight
         </h1>
         <p className="text-xl font-medium leading-tight tracking-tighter text-zinc-400">
-          The web design tool
+          A space for ideas.
         </p>
 
         <div className="mt-6 flex w-full flex-col gap-2">
           <button
             type="button"
             onClick={() => void handleOAuth("google")}
-            disabled={!isConfigured || pendingProvider !== null || isEmailPending}
+            disabled={
+              !isConfigured || pendingProvider !== null || isEmailPending
+            }
             className={primaryButton}
           >
             <svg
@@ -128,7 +131,6 @@ export default function SignInForm({
             </svg>
             Continue with Google
           </button>
-
         </div>
 
         <div className="my-5 flex w-full items-center gap-3">
@@ -168,7 +170,6 @@ export default function SignInForm({
               className="h-full w-full bg-transparent text-sm font-semibold text-white placeholder:text-zinc-400 focus:outline-none"
             />
           </label>
-
           {emailError && (
             <p
               id="email-error"
@@ -178,17 +179,22 @@ export default function SignInForm({
               {emailError}
             </p>
           )}
-
           <button
             type="submit"
             disabled={!isConfigured || isEmailPending || !emailIsValid}
             className={primaryButton}
           >
             {isEmailPending ? "Please wait..." : "Continue"}
-          </button>
+          </button>{" "}
+          <p className="text-[10px] font-semibold text-white mt-2">
+            By signing in, you agree to our <Link href="/terms" className="hover:underline">Terms of Service</Link> and <Link href="/privacy" className="hover:underline">Privacy Policy</Link>.
+          </p>
         </form>
         {!isConfigured && !hasSetupError && (
-          <p role="status" className="mt-3 text-xs font-semibold text-amber-300">
+          <p
+            role="status"
+            className="mt-3 text-xs font-semibold text-amber-300"
+          >
             Add your Supabase URL and publishable key to .env.local to enable
             sign-in.
           </p>
@@ -199,7 +205,10 @@ export default function SignInForm({
           </p>
         )}
         {message && (
-          <p role="status" className="mt-3 text-xs font-semibold text-emerald-300">
+          <p
+            role="status"
+            className="mt-3 text-xs font-semibold text-emerald-300"
+          >
             {message}
           </p>
         )}

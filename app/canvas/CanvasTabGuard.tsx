@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -26,6 +27,35 @@ type CanvasTabStatusResult = {
 };
 
 const CANVAS_TAB_HEARTBEAT_MS = 5_000;
+const CANVAS_TAB_ID_SESSION_KEY = "supasight:canvas-tab-id";
+
+function subscribeToNothing() {
+  return () => {};
+}
+
+function getClientMountedSnapshot() {
+  return true;
+}
+
+function getServerMountedSnapshot() {
+  return false;
+}
+
+function getCanvasTabId() {
+  const storedTabId = window.sessionStorage.getItem(CANVAS_TAB_ID_SESSION_KEY);
+  if (
+    storedTabId &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      storedTabId,
+    )
+  ) {
+    return storedTabId;
+  }
+
+  const tabId = crypto.randomUUID();
+  window.sessionStorage.setItem(CANVAS_TAB_ID_SESSION_KEY, tabId);
+  return tabId;
+}
 
 function isCanvasTabClaimResult(value: unknown): value is CanvasTabClaimResult {
   return (
@@ -84,12 +114,16 @@ export default function CanvasTabGuard({
   onStatusChange,
 }: CanvasTabGuardProps) {
   const [status, setStatus] = useState<CanvasTabStatus>("checking");
+  const hasMounted = useSyncExternalStore(
+    subscribeToNothing,
+    getClientMountedSnapshot,
+    getServerMountedSnapshot,
+  );
   const [authResolved, setAuthResolved] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [authRetryKey, setAuthRetryKey] = useState(0);
   const [isResuming, setIsResuming] = useState(false);
-  const tabIdRef = useRef<string | null>(null);
   const statusRef = useRef(status);
   const userIdRef = useRef<string | null>(null);
   const authResolvedRef = useRef(false);
@@ -176,7 +210,7 @@ export default function CanvasTabGuard({
     if (!authResolved || !userId) return;
 
     const client = createClient();
-    const tabId = (tabIdRef.current ??= crypto.randomUUID());
+    const tabId = getCanvasTabId();
     let active = true;
     let request: Promise<void> | null = null;
     const channel =
@@ -299,24 +333,8 @@ export default function CanvasTabGuard({
         refreshStatus();
       }
     };
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      void client
-        .rpc("release_canvas_tab", { p_tab_id: tabId })
-        .then(({ error }) => {
-          if (error) {
-            console.warn("Could not release the active canvas tab:", error);
-          }
-        }, (error: unknown) => {
-          console.warn("Could not release the active canvas tab:", error);
-        });
-    };
-
     channel?.addEventListener("message", handleBroadcast);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("pagehide", release, { once: true });
 
     const heartbeat = window.setInterval(
       refreshStatus,
@@ -333,10 +351,8 @@ export default function CanvasTabGuard({
         "visibilitychange",
         handleVisibilityChange,
       );
-      window.removeEventListener("pagehide", release);
       claimRef.current = async () => {};
       checkStatusRef.current = async () => {};
-      release();
     };
   }, [authResolved, userId, updateStatus]);
 
@@ -459,7 +475,23 @@ export default function CanvasTabGuard({
     }
   }
 
-  if (status === "active" || typeof document === "undefined") return null;
+  if (
+    !hasMounted ||
+    status === "active" ||
+    typeof document === "undefined"
+  ) {
+    return null;
+  }
+
+  if (status === "checking") {
+    return createPortal(
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-[1000] bg-transparent"
+      />,
+      document.body,
+    );
+  }
 
   return createPortal(
     <div
@@ -473,7 +505,7 @@ export default function CanvasTabGuard({
         aria-labelledby="canvas-tab-guard-title"
         aria-describedby="canvas-tab-guard-description"
         tabIndex={-1}
-        className="modal-dialog w-full max-w-62 rounded-xl border border-black/10 bg-white p-1 text-xs font-medium text-black shadow-xl"
+        className="modal-dialog w-full max-w-62  rounded-xl border border-black/10 bg-white p-1 text-xs font-medium text-black shadow-xl"
       >
         {status === "paused" ? (
           <button

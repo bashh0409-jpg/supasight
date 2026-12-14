@@ -54,7 +54,7 @@ export default function OpenedProject({
     } else if (failure?.projectId === projectId) {
       document.title = "Project unavailable | Supasight";
     } else {
-      document.title = "Loading project | Supasight";
+      document.title = "Supasight — Visual workspace";
     }
   }, [failure?.projectId, project?.id, project?.title, projectId]);
 
@@ -140,39 +140,34 @@ export default function OpenedProject({
           rulersVisible ? "top-4" : "top-2"
         } z-50 w-fit -translate-x-1/2 transition-[top] duration-300 ease-out`}
       >
-        <button
-          type="button"
-          aria-label={
-            hasProject && project?.canEdit
-              ? `Edit project name: ${title}`
-              : title
-          }
-          title={
-            hasProject && project?.canEdit
-              ? "Click to rename project"
-              : undefined
-          }
-          disabled={!hasProject || !project?.canEdit}
-          onClick={() => {
-            if (!project?.canEdit) return;
-            setDraft(project.title);
-            setFailure(null);
-            setEditingProjectId(project.id);
-          }}
-          className="flex max-w-64 items-center gap-2 rounded p-1 px-2 text-xs font-semibold hover:bg-black/15 hover:mute focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-default"
-        >
-          {isLoadingProject ? (
-            <span
-              aria-hidden="true"
-              className="h-3 w-24 animate-pulse rounded bg-black/10"
-            />
-          ) : (
+        {!isLoadingProject && (
+          <button
+            type="button"
+            aria-label={
+              hasProject && project?.canEdit
+                ? `Edit project name: ${title}`
+                : title
+            }
+            title={
+              hasProject && project?.canEdit
+                ? "Click to rename project"
+                : undefined
+            }
+            disabled={!hasProject || !project?.canEdit}
+            onClick={() => {
+              if (!project?.canEdit) return;
+              setDraft(project.title);
+              setFailure(null);
+              setEditingProjectId(project.id);
+            }}
+            className="flex max-w-64 items-center gap-2 rounded p-1 px-2 text-xs font-semibold hover:bg-black/15 hover:mute focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-default"
+          >
             <>
               <span className="truncate">{title}</span>
               {hasProject}
             </>
-          )}
-        </button>
+          </button>
+        )}
         {error && !isEditing && (
         <p
           role="alert"

@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { io } from "next/cache";
+import { connection } from "next/server";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { createPageMetadata } from "../../metadata";
@@ -82,6 +84,7 @@ const getSharedNote = cache(
 export async function generateMetadata({
   params,
 }: PageProps<"/notes/[id]">) {
+  await io();
   const { id } = await params;
   const result = await getSharedNote(id);
 
@@ -111,9 +114,16 @@ function unavailable(message: string) {
   );
 }
 
-export default async function SharedNotePage({
+async function DynamicMetadataMarker() {
+  await connection();
+  return null;
+}
+
+async function SharedNoteContent({
   params,
-}: PageProps<"/notes/[id]">) {
+}: {
+  params: PageProps<"/notes/[id]">["params"];
+}) {
   await io();
   const { id } = await params;
   const result = await getSharedNote(id);
@@ -138,5 +148,20 @@ export default async function SharedNotePage({
         </Link>
       </article>
     </main>
+  );
+}
+
+export default function SharedNotePage({
+  params,
+}: PageProps<"/notes/[id]">) {
+  return (
+    <>
+      <Suspense fallback={null}>
+        <SharedNoteContent params={params} />
+      </Suspense>
+      <Suspense fallback={null}>
+        <DynamicMetadataMarker />
+      </Suspense>
+    </>
   );
 }
