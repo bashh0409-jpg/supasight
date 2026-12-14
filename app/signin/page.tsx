@@ -1,8 +1,15 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createPageMetadata } from "../metadata";
 import SignInForm from "./SignInForm";
 import SignInBackground from "./SignInBackground";
+
+export const metadata = createPageMetadata(
+  "Sign in",
+  "Sign in to your Supasight visual workspace.",
+  true,
+);
 
 export default function SignInPage({ searchParams }: PageProps<"/signin">) {
   const isConfigured = isSupabaseConfigured();

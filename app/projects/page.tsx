@@ -12,6 +12,7 @@ import ProjectsSkeleton from "./ProjectsSkeleton";
 import ProfileSettings from "./ProfileSettings";
 import ProjectNavigation from "./ProjectNavigation";
 import NotificationPanel from "./NotificationPanel";
+import { createPageMetadata } from "../metadata";
 
 type Project = WorkProject;
 type ProjectRow = {
@@ -22,6 +23,26 @@ type ProjectRow = {
   is_pinned: boolean;
   archived_at: string | null;
 };
+
+export async function generateMetadata({
+  searchParams,
+}: PageProps<"/projects">) {
+  const { view } = await searchParams;
+  const title =
+    view === "notes"
+      ? "Notes"
+      : view === "archive"
+        ? "Archive"
+        : view === "settings"
+          ? "Settings"
+          : "Projects";
+
+  return createPageMetadata(
+    title,
+    "Manage your Supasight projects, notes, and shared workspaces.",
+    true,
+  );
+}
 
 function formatLastViewed(value: string | null) {
   if (!value) return "Not viewed yet";
@@ -62,12 +83,10 @@ async function ProjectsContent({
   const showingArchive = view === "archive";
   const searchQuery = typeof q === "string" ? q.trim() : "";
   const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
+  const { data: auth, error: authError } = await supabase.auth.getClaims();
+  const userId = auth?.claims.sub;
 
-  if (authError || !user) {
+  if (authError || !userId) {
     const message = authError
       ? `Could not verify your account: ${authError.message}`
       : "Please sign in again to view projects.";
@@ -81,9 +100,16 @@ async function ProjectsContent({
     );
   }
 
+  // Projects shared with "everyone" stay reachable by link, but only projects
+  // the user owns or was invited to belong in their list. Invite rows are only
+  // visible to the owner and the invited email, so a visible row means "shared
+  // with me".
   let projectsQuery = supabase
     .from("projects")
-    .select("id, user_id, title, last_viewed_at, is_pinned, archived_at")
+    .select(
+      "id, user_id, title, last_viewed_at, is_pinned, archived_at, project_shares(project_id)",
+    )
+    .or(`user_id.eq.${userId},project_shares.not.is.null`)
     .order("is_pinned", { ascending: false })
     .order("created_at", { ascending: false });
 
@@ -95,7 +121,7 @@ async function ProjectsContent({
 
   const allProjects: Project[] = (data ?? []).map((project) => ({
     id: project.id,
-    isOwner: project.user_id === user.id,
+    isOwner: project.user_id === userId,
     title: project.title,
     lastViewed: formatLastViewed(project.last_viewed_at),
     isPinned: project.is_pinned,
@@ -228,6 +254,7 @@ async function ProjectsPageContent({
         <NotificationPanel />
 
         <div className="mt-auto flex h-10  items-center justify-between">
+
           <div className="flex gap-1 items-center">
             <button className="flex bg-black/10 p-1 h-7 w-7 flex items-center justify-center rounded-md text-black/60 transition hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40">
               <Command size={14} />
@@ -257,6 +284,7 @@ async function ProjectsPageContent({
                 </svg>
               </button>{" "}
             </form>
+
           </div>
         </div>
       </aside>

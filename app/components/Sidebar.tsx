@@ -8,12 +8,13 @@ import PromptComposer from "./sidebar/PromptComposer";
 import { useAttachments } from "./sidebar/useAttachments";
 import { usePromptPlaceholder } from "./sidebar/usePromptPlaceholder";
 import type { ChangeDecision, ConversationMessage } from "./sidebar/types";
+import { X } from "lucide-react";
 
 type SidebarProps = {
   isOpen: boolean;
 };
 
-type SidebarTab = "agent" | "styles" | "layers" | "export";
+type SidebarTab = "agent" | "layers" | "export" | "styles";
 
 export default function Sidebar({ isOpen }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
@@ -21,6 +22,7 @@ export default function Sidebar({ isOpen }: SidebarProps) {
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [changeDecision, setChangeDecision] = useState<ChangeDecision>(null);
+  const [isBlankPanelOpen, setIsBlankPanelOpen] = useState(false);
 
   const responseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -93,25 +95,28 @@ export default function Sidebar({ isOpen }: SidebarProps) {
   return (
     <aside
       id="canvas-sidebar"
-      className={`absolute bottom-15 left-0 top-15 z-[1] flex w-80 px-2 text-white transition-transform duration-300 ease-out ${
+      className={`pointer-events-none absolute bottom-15 left-0 top-15 z-[1] flex w-80 px-2 text-white transition-transform duration-300 ease-out ${
         isOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"
       }`}
     >
-      <div className="flex h-full w-full flex-col overflow-hidden rounded-xl bg-[#333] p-1">
+      <div className="pointer-events-auto flex h-full w-full flex-col overflow-hidden rounded-xl bg-[#333] p-1">
         {/* Tab navigation */}
-        <div className="flex w-full shrink-0 items-center justify-between p-1 font-mono text-xs font-semibold uppercase tracking-tighter text-[#999]">
+        <div className="flex w-full shrink-0 items-center justify-between p-1  text-[10px] font-semibold uppercase tracking-tight text-[#999]">
           <div className="flex gap-1">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 aria-pressed={activeTab === tab.id}
-                className={`flex h-6 items-center justify-center rounded px-2 transition-colors duration-200 ${
+                className={`flex h-6 items-center  font-semibold font-mono  uppercase justify-center rounded px-2 transition-colors duration-200 ${
                   activeTab === tab.id
                     ? "bg-white/10 text-white"
                     : "hover:bg-white/10 hover:text-white"
                 }`}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setIsBlankPanelOpen(false);
+                }}
               >
                 {tab.label}
               </button>
@@ -120,42 +125,59 @@ export default function Sidebar({ isOpen }: SidebarProps) {
         </div>
 
         {/* Agent */}
-        {activeTab === "agent" && (
-          <>
-            <ConversationPanel messages={messages} />
+        {activeTab === "agent" &&
+          (isBlankPanelOpen ? (
+            <div className="relative  flex min-h-0 flex-1">
+              <div className="absolute p-1 rounded-full bottom-3 left-1/2 flex w-fit -translate-x-1/2 items-center justify-center bg-white text-[10px] font-semibold text-white/70">
+                <button
+                  type="button"
+                  onClick={() => setIsBlankPanelOpen(false)}
+                  className="rounded-full bg-black p-1 text-xs font-semibold text-white/80 transition-colors hover:bg-black/60 hover:text-white"
+                >
+                  <X size={14} />
+              </button>
 
-            <div className="shrink-0 p-1">
-              <PromptSuggestions
-                visible={showSuggestions}
-                onSelect={setPrompt}
-              />
-
-              <ChangeReviewBar
-                decision={changeDecision}
-                onDecisionChange={setChangeDecision}
-              />
-
-              <PromptComposer
-                prompt={prompt}
-                placeholderText={placeholderText}
-                attachments={attachments}
-                isGenerating={isGenerating}
-                onPromptChange={setPrompt}
-                onResetPlaceholder={resetPlaceholder}
-                onFilesSelected={addAttachments}
-                onRemoveAttachment={removeAttachment}
-                onPromptAction={handlePromptAction}
-              />
+              <div className="w-10"/>
+              </div>
             </div>
-          </>
-        )}
+          ) : (
+            <>
+              <ConversationPanel messages={messages} />
+
+              <div className="shrink-0 p-1">
+                <PromptSuggestions
+                  visible={showSuggestions}
+                  onSelect={setPrompt}
+                />
+
+                <ChangeReviewBar
+                  decision={changeDecision}
+                  onDecisionChange={setChangeDecision}
+                />
+
+                <PromptComposer
+                  prompt={prompt}
+                  placeholderText={placeholderText}
+                  attachments={attachments}
+                  isGenerating={isGenerating}
+                  onPromptChange={setPrompt}
+                  onResetPlaceholder={resetPlaceholder}
+                  onFilesSelected={addAttachments}
+                  onRemoveAttachment={removeAttachment}
+                  onPromptAction={handlePromptAction}
+                  onOpenPanel={() => setIsBlankPanelOpen(true)}
+                />
+              </div>
+            </>
+          ))}
 
         {/* Styles */}
         {activeTab === "styles" && (
           <div className="flex flex-1 items-center justify-center px-3 py-2 text-center text-[10px] font-semibold">
-            Select an element on the canvas to edit its styles.
+            Style controls go here.
           </div>
         )}
+
         {/* Export */}
         {activeTab === "export" && (
           <div className="flex flex-1 items-center justify-center px-3 py-2 text-center text-[10px] font-semibold">

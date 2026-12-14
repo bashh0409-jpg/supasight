@@ -3,6 +3,8 @@ import "server-only";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -86,4 +88,43 @@ export async function deleteR2Object(objectKey: string) {
   await r2.client.send(
     new DeleteObjectCommand({ Bucket: r2.bucket, Key: objectKey }),
   );
+}
+
+export async function listR2Objects(prefix: string, limit: number) {
+  const r2 = getR2();
+  const objects: { key: string; lastModified: Date }[] = [];
+  let continuationToken: string | undefined;
+
+  do {
+    const page = await r2.client.send(
+      new ListObjectsV2Command({
+        Bucket: r2.bucket,
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }),
+    );
+    for (const object of page.Contents ?? []) {
+      if (object.Key && object.LastModified) {
+        objects.push({ key: object.Key, lastModified: object.LastModified });
+      }
+    }
+    continuationToken = page.IsTruncated
+      ? page.NextContinuationToken
+      : undefined;
+  } while (continuationToken && objects.length < limit);
+
+  return objects.slice(0, limit);
+}
+
+export async function getR2ObjectLastModified(objectKey: string) {
+  const r2 = getR2();
+  try {
+    const object = await r2.client.send(
+      new HeadObjectCommand({ Bucket: r2.bucket, Key: objectKey }),
+    );
+    return object.LastModified ?? null;
+  } catch (error) {
+    if (error instanceof Error && error.name === "NotFound") return null;
+    throw error;
+  }
 }

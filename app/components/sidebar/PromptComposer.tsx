@@ -12,6 +12,7 @@ type PromptComposerProps = {
   onFilesSelected: (files: File[]) => void;
   onRemoveAttachment: (id: string) => void;
   onPromptAction: () => void;
+  onOpenPanel: () => void;
 };
 
 export default function PromptComposer({
@@ -24,6 +25,7 @@ export default function PromptComposer({
   onFilesSelected,
   onRemoveAttachment,
   onPromptAction,
+  onOpenPanel,
 }: PromptComposerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -128,8 +130,8 @@ export default function PromptComposer({
           </button>{" "}
           <button
             type="button"
-            aria-label="Send prompt"
-            className="flex h-5 w-5 items-center justify-center rounded-md hover:bg-white/20 text-white transition-colors hover:bg-white/35"
+            aria-label="Open blank panel"
+            className="flex h-5 w-5 items-center justify-center rounded-md text-white transition-colors hover:bg-white/35"
           >
             <svg
               width="70%"
@@ -152,7 +154,8 @@ export default function PromptComposer({
           {" "}
           <button
             type="button"
-            aria-label="Send prompt"
+            title="Open blank panel"
+            onClick={onOpenPanel}
             className="flex h-5 w-5 items-center justify-center rounded-md hover:bg-white/20 text-white transition-colors hover:bg-white/35"
           >
             <svg

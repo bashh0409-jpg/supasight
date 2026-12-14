@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { io } from "next/cache";
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
+import { createPageMetadata } from "../../metadata";
 
 type NoteRow = {
   id: string;
@@ -8,9 +10,85 @@ type NoteRow = {
   content: string;
 };
 
+type SharedNoteResult =
+  | { note: NoteRow; unavailableMessage?: never }
+  | { note: null; unavailableMessage: string };
+
 function isNoteId(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
+  );
+}
+
+const getSharedNote = cache(
+  async (id: string): Promise<SharedNoteResult> => {
+    if (!isNoteId(id)) {
+      return { note: null, unavailableMessage: "This note link is invalid." };
+    }
+
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError) {
+      return {
+        note: null,
+        unavailableMessage: `Could not verify your account: ${authError.message}`,
+      };
+    }
+    if (!user) {
+      return {
+        note: null,
+        unavailableMessage:
+          "Sign in with an authorized account to view this note.",
+      };
+    }
+
+    const { data: note, error } = await supabase
+      .from("notes")
+      .select("id, title, content")
+      .eq("id", id)
+      .returns<NoteRow[]>()
+      .maybeSingle();
+
+    if (error) {
+      console.error("Could not load shared note:", error);
+      if (["42P01", "PGRST205"].includes(error.code)) {
+        return {
+          note: null,
+          unavailableMessage:
+            "Notes are not set up. Run supabase/migrations/20261212190500_notes.sql in your Supabase SQL Editor.",
+        };
+      }
+      return {
+        note: null,
+        unavailableMessage: "Could not load this note. Please try again.",
+      };
+    }
+    if (!note) {
+      return {
+        note: null,
+        unavailableMessage:
+          "This note could not be found or you do not have access.",
+      };
+    }
+
+    return { note };
+  },
+);
+
+export async function generateMetadata({
+  params,
+}: PageProps<"/notes/[id]">) {
+  const { id } = await params;
+  const result = await getSharedNote(id);
+
+  return createPageMetadata(
+    result.note?.title ?? "Shared note",
+    "A private note shared with you on Supasight.",
+    true,
   );
 }
 
@@ -38,40 +116,9 @@ export default async function SharedNotePage({
 }: PageProps<"/notes/[id]">) {
   await io();
   const { id } = await params;
-  if (!isNoteId(id)) return unavailable("This note link is invalid.");
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError) {
-    return unavailable(`Could not verify your account: ${authError.message}`);
-  }
-  if (!user) {
-    return unavailable("Sign in with an authorized account to view this note.");
-  }
-
-  const { data: note, error } = await supabase
-    .from("notes")
-    .select("id, title, content")
-    .eq("id", id)
-    .returns<NoteRow[]>()
-    .maybeSingle();
-
-  if (error) {
-    console.error("Could not load shared note:", error);
-    if (["42P01", "PGRST205"].includes(error.code)) {
-      return unavailable(
-        "Notes are not set up. Run supabase/migrations/20261212190500_notes.sql in your Supabase SQL Editor.",
-      );
-    }
-    return unavailable("Could not load this note. Please try again.");
-  }
-  if (!note) {
-    return unavailable("This note could not be found or you do not have access.");
-  }
+  const result = await getSharedNote(id);
+  if (!result.note) return unavailable(result.unavailableMessage);
+  const { note } = result;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-white px-4 py-10 text-black">

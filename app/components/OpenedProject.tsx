@@ -45,6 +45,18 @@ export default function OpenedProject({
   const isEditing = projectId !== null && editingProjectId === projectId;
 
   useEffect(() => {
+    if (!projectId) {
+      document.title = "Supasight — Visual workspace";
+    } else if (project?.id === projectId) {
+      document.title = project.title;
+    } else if (failure?.projectId === projectId) {
+      document.title = "Project unavailable | Supasight";
+    } else {
+      document.title = "Loading project | Supasight";
+    }
+  }, [failure?.projectId, project?.id, project?.title, projectId]);
+
+  useEffect(() => {
     if (!projectId) return;
 
     let active = true;

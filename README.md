@@ -47,6 +47,12 @@ New canvas uploads use a private Cloudflare R2 bucket. Apply [`20261214014500_ca
 
 Configure the R2 bucket's CORS policy to allow `PUT`, `GET`, and `HEAD` from `http://localhost:3000` and the deployed app origin, with `Content-Type`, `Content-Length`, and `Range` allowed request headers (or `*`). Keep the bucket private and the R2 credentials server-side. The application issues short-lived signed URLs after checking the signed-in user's access to the project.
 
+[`20261214062500_canvas_item_layer_order.sql`](./supabase/migrations/20261214062500_canvas_item_layer_order.sql) persists canvas item stacking order for the Shift+F and Shift+B shortcuts.
+
+Apply [`20261214073000_canvas_save_reliability.sql`](./supabase/migrations/20261214073000_canvas_save_reliability.sql) after the canvas-state and item-layer-order migrations. It adds conflict-aware canvas saves, transactional undo/redo image changes, and the database check used for orphaned R2 media cleanup.
+
+Keep [`20261214120000_canvas_item_styles.sql`](./supabase/migrations/20261214120000_canvas_item_styles.sql) in the migration history, then apply [`20261214143800_remove_canvas_item_styles.sql`](./supabase/migrations/20261214143800_remove_canvas_item_styles.sql) to remove its unused style column and restore the image undo/redo function.
+
 ### Media imports
 
 Paste a supported page URL onto the canvas (or use **Import media**) to pull the largest available files:

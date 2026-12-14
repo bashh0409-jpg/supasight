@@ -17,11 +17,9 @@ export async function POST(request: Request) {
   }
 
   const client = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await client.auth.getUser();
-  if (authError || !user) {
+  const { data: auth, error: authError } = await client.auth.getClaims();
+  const userId = auth?.claims.sub;
+  if (authError || !userId) {
     return Response.json(
       { error: "Sign in before importing media." },
       { status: 401 },
@@ -60,7 +58,7 @@ export async function POST(request: Request) {
     .from("projects")
     .select("id")
     .eq("id", projectId)
-    .eq("user_id", user.id)
+    .eq("user_id", userId)
     .maybeSingle();
   if (projectError) {
     console.error("Could not check media import project access:", projectError);

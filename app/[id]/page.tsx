@@ -43,6 +43,11 @@ import {
 } from "react-icons/si";
 import { AiFillDribbbleCircle } from "react-icons/ai";
 
+import { layoutCanvasItemsMasonry } from "../canvas/masonry";
+import {
+  CanvasRulers,
+  updateCanvasRulerTransform,
+} from "../canvas/rulers";
 import {
   detectMediaPlatform,
   isDirectMediaUrl,
@@ -59,6 +64,7 @@ import { signOut } from "../auth/actions";
 import AnimatedModal from "../components/AnimatedModal";
 import LogoGradient from "../components/LogoGradient";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
+import { getSupabaseConfig } from "../../lib/supabase/config";
 import {
   getProjectRefFromPathname,
   resolveProjectUrlId,
@@ -145,26 +151,6 @@ const tools = [
       >
         <path
           d="M18 2L22 6M2 22L3.2764 17.3199C3.35968 17.0145 3.40131 16.8619 3.46523 16.7195C3.52199 16.5931 3.59172 16.4729 3.67332 16.3609C3.76521 16.2348 3.87711 16.1229 4.1009 15.8991L14.4343 5.56569C14.6323 5.36768 14.7313 5.26867 14.8455 5.23158C14.9459 5.19895 15.0541 5.19895 15.1545 5.23158C15.2687 5.26867 15.3677 5.36768 15.5657 5.56569L18.4343 8.43431C18.6323 8.63232 18.7313 8.73133 18.7684 8.84549C18.8011 8.94591 18.8011 9.05409 18.7684 9.15451C18.7313 9.26867 18.6323 9.36768 18.4343 9.56569L8.1009 19.8991C7.87711 20.1229 7.76521 20.2348 7.63908 20.3267C7.52709 20.4083 7.40692 20.478 7.28052 20.5348C7.13815 20.5987 6.98548 20.6403 6.68014 20.7236L2 22Z"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    ),
-  },
-  {
-    label: "Text",
-    icon: (
-      <svg
-        width="70%"
-        height="70%"
-        viewBox="0 0 24 24"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <path
-          d="M4 7C4 6.06812 4 5.60218 4.15224 5.23463C4.35523 4.74458 4.74458 4.35523 5.23463 4.15224C5.60218 4 6.06812 4 7 4H17C17.9319 4 18.3978 4 18.7654 4.15224C19.2554 4.35523 19.6448 4.74458 19.8478 5.23463C20 5.60218 20 6.06812 20 7M9 20H15M12 4V20"
           stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
@@ -379,6 +365,7 @@ type CanvasImage = {
 type CanvasSnapshot = {
   shapes: CanvasShape[];
   images: CanvasImage[];
+  itemOrder: string[];
 };
 
 type CanvasHistoryEntry = {
@@ -401,6 +388,7 @@ type CanvasImageRow = {
 
 type CanvasState = {
   shapes: CanvasShape[];
+  itemOrder: string[];
   panX: number;
   panY: number;
   zoom: number;
@@ -411,13 +399,92 @@ type CanvasState = {
 
 type CanvasStateRow = {
   shapes: CanvasShape[];
+  item_order: string[];
   pan_x: number;
   pan_y: number;
   zoom: number;
   grid_visible: boolean;
   grid_opacity: number;
   snap_to_grid: boolean;
+  revision: number;
 };
+
+function getCanvasItemKeys(
+  shapes: CanvasShape[],
+  images: CanvasImage[],
+): string[] {
+  return [
+    ...shapes.map((shape) => `shape:${shape.id}`),
+    ...images.map((image) => `image:${image.id}`),
+  ];
+}
+
+function normalizeCanvasItemOrder(
+  order: string[],
+  shapes: CanvasShape[],
+  images: CanvasImage[],
+  preserveUnloadedImages = false,
+): string[] {
+  const allKeys = getCanvasItemKeys(shapes, images);
+  const validKeys = new Set(allKeys);
+  const seen = new Set<string>();
+  const normalized = order.filter((key) => {
+    const isUnloadedImage =
+      preserveUnloadedImages && key.startsWith("image:");
+    if ((!validKeys.has(key) && !isUnloadedImage) || seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+
+  for (const key of allKeys) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(key);
+  }
+
+  return normalized;
+}
+
+const CANVAS_IMAGE_COLUMNS =
+  "id, storage_path, storage_provider, source_url, file_name, mime_type, file_size, x, y, created_at";
+
+function toCanvasImage(row: CanvasImageRow, signedUrl: string): CanvasImage {
+  return {
+    id: row.id,
+    storageProvider: row.storage_provider,
+    storagePath: row.storage_path,
+    sourceUrl: row.source_url,
+    fileName: row.file_name,
+    fileSize: row.file_size,
+    mimeType: row.mime_type,
+    createdAt: row.created_at,
+    x: row.x,
+    y: row.y,
+    signedUrl,
+  };
+}
+
+function toCanvasImageRow(image: CanvasImage) {
+  return {
+    id: image.id,
+    storage_path: image.storagePath,
+    storage_provider: image.storageProvider,
+    source_url: image.sourceUrl,
+    file_name: image.fileName,
+    mime_type: image.mimeType,
+    file_size: image.fileSize,
+    x: image.x,
+    y: image.y,
+    created_at: image.createdAt,
+  };
+}
+
+function getCanvasImageLastModified(createdAt: string) {
+  const timestamp = Date.parse(createdAt);
+  return Number.isFinite(timestamp) ? timestamp : Date.now();
+}
 
 type CanvasDrag = {
   pointerId: number;
@@ -707,6 +774,9 @@ type CanvasMediaUpload = {
 };
 
 const CANVAS_MEDIA_READ_BATCH_SIZE = 100;
+const CANVAS_MEDIA_UPLOAD_BATCH_SIZE = 50;
+const CANVAS_MEDIA_DELETE_BATCH_SIZE = 100;
+const CANVAS_MEDIA_PARALLEL_TRANSFERS = 3;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -736,31 +806,70 @@ async function requestCanvasMediaApi(
   return responseBody;
 }
 
-async function getCanvasMediaUpload(
+function chunk<T>(items: T[], size: number) {
+  const chunks: T[][] = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    chunks.push(items.slice(offset, offset + size));
+  }
+  return chunks;
+}
+
+// Signs upload URLs for up to 50 files per request, in the order given.
+async function getCanvasMediaUploads(
   projectId: string,
-  file: File,
-  storagePath?: string,
-): Promise<CanvasMediaUpload> {
-  const result = await requestCanvasMediaApi({
-    action: "upload",
-    projectId,
-    mimeType: file.type,
-    fileSize: file.size,
-    storagePath,
-  });
+  files: { file: File; storagePath?: string }[],
+): Promise<CanvasMediaUpload[]> {
+  const uploads: unknown[] = [];
+  for (const batch of chunk(files, CANVAS_MEDIA_UPLOAD_BATCH_SIZE)) {
+    const result = await requestCanvasMediaApi({
+      action: "upload",
+      projectId,
+      files: batch.map(({ file, storagePath }) => ({
+        mimeType: file.type,
+        fileSize: file.size,
+        storagePath,
+      })),
+    });
+    if (Array.isArray(result.uploads)) uploads.push(...result.uploads);
+  }
   if (
-    typeof result.storagePath !== "string" ||
-    typeof result.uploadUrl !== "string" ||
-    typeof result.signedUrl !== "string"
+    uploads.length !== files.length ||
+    !uploads.every(
+      (upload) =>
+        isRecord(upload) &&
+        typeof upload.storagePath === "string" &&
+        typeof upload.uploadUrl === "string" &&
+        typeof upload.signedUrl === "string",
+    )
   ) {
     throw new Error("Cloudflare returned an incomplete upload response.");
   }
 
-  return {
-    storagePath: result.storagePath,
-    uploadUrl: result.uploadUrl,
-    signedUrl: result.signedUrl,
-  };
+  return uploads as CanvasMediaUpload[];
+}
+
+// Runs task over items with at most `limit` running at once, keeping order.
+async function settleWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { status: "fulfilled", value: await task(items[index]) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return results;
 }
 
 async function uploadCanvasMediaToR2(file: File, uploadUrl: string) {
@@ -833,24 +942,117 @@ async function downloadCanvasMediaFromR2(
   return response.blob();
 }
 
-async function removeCanvasMediaObject(
+type StoredCanvasMedia = {
+  storagePath: string;
+  storageProvider: "supabase" | "r2";
+};
+
+// Deletes stored files with at most one request per storage provider.
+async function removeCanvasMediaObjects(
   projectId: string,
-  storagePath: string,
-  storageProvider: "supabase" | "r2",
+  objects: StoredCanvasMedia[],
 ) {
-  if (storageProvider === "r2") {
-    await requestCanvasMediaApi({
-      action: "delete",
-      projectId,
-      storagePath,
-    });
+  const pathsFor = (provider: StoredCanvasMedia["storageProvider"]) =>
+    objects
+      .filter((object) => object.storageProvider === provider)
+      .map((object) => object.storagePath);
+  const r2Paths = pathsFor("r2");
+  const supabasePaths = pathsFor("supabase");
+
+  await Promise.all([
+    ...chunk(r2Paths, CANVAS_MEDIA_DELETE_BATCH_SIZE).map((storagePaths) =>
+      requestCanvasMediaApi({ action: "delete", projectId, storagePaths }),
+    ),
+    supabasePaths.length > 0 &&
+      createBrowserSupabaseClient()
+        .storage.from(CANVAS_IMAGE_BUCKET)
+        .remove(supabasePaths)
+        .then(({ error }) => {
+          if (error) throw error;
+        }),
+  ]);
+}
+
+const CANVAS_STATE_CONFLICT_CODE = "PT409";
+// Browsers cap the bodies of keepalive requests that are still in flight at 64 KB.
+const CANVAS_STATE_KEEPALIVE_MAX_BYTES = 60_000;
+
+type CanvasStateSaveParams = {
+  target_project_id: string;
+  expected_revision: number;
+  next_shapes: CanvasShape[];
+  next_item_order: string[];
+  next_pan_x: number;
+  next_pan_y: number;
+  next_zoom: number;
+  next_grid_visible: boolean;
+  next_grid_opacity: number;
+  next_snap_to_grid: boolean;
+};
+
+// Saves the canvas state and returns its new revision. With an access token,
+// sends a keepalive request directly so the save survives the tab closing.
+async function sendCanvasStateSave(
+  params: CanvasStateSaveParams,
+  keepaliveAccessToken: string | null,
+): Promise<number> {
+  const body = JSON.stringify(params);
+  if (
+    !keepaliveAccessToken ||
+    new Blob([body]).size > CANVAS_STATE_KEEPALIVE_MAX_BYTES
+  ) {
+    const { data, error } = await createBrowserSupabaseClient().rpc(
+      "save_project_canvas_state",
+      params,
+    );
+    if (error) throw error;
+    if (typeof data !== "number") {
+      throw new Error("Supabase returned an invalid canvas revision.");
+    }
+    return data;
+  }
+
+  const { url, publishableKey } = getSupabaseConfig();
+  const response = await fetch(`${url}/rest/v1/rpc/save_project_canvas_state`, {
+    method: "POST",
+    keepalive: true,
+    headers: {
+      apikey: publishableKey,
+      Authorization: `Bearer ${keepaliveAccessToken}`,
+      "Content-Type": "application/json",
+    },
+    body,
+  });
+  const result: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw isRecord(result)
+      ? result
+      : new Error(`Could not save this canvas (HTTP ${response.status}).`);
+  }
+  if (typeof result !== "number") {
+    throw new Error("Supabase returned an invalid canvas revision.");
+  }
+  return result;
+}
+
+const CANVAS_MEDIA_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CANVAS_MEDIA_SWEEP_STORAGE_KEY = "supasight-canvas-media-sweep";
+
+// Asks the media route to delete this project's orphaned files at most once a
+// day per browser. Failures only mean the sweep runs again later.
+function sweepOrphanedCanvasMedia(projectId: string) {
+  const storageKey = `${CANVAS_MEDIA_SWEEP_STORAGE_KEY}:${projectId}`;
+  try {
+    const lastSweep = Number(window.localStorage.getItem(storageKey));
+    if (Date.now() - lastSweep < CANVAS_MEDIA_SWEEP_INTERVAL_MS) return;
+    window.localStorage.setItem(storageKey, String(Date.now()));
+  } catch {
     return;
   }
 
-  const { error } = await createBrowserSupabaseClient()
-    .storage.from(CANVAS_IMAGE_BUCKET)
-    .remove([storagePath]);
-  if (error) throw error;
+  void requestCanvasMediaApi({ action: "sweep", projectId }).catch((error) => {
+    console.error("Could not clean up orphaned canvas media:", error);
+  });
 }
 
 function getCanvasErrorDetails(error: unknown) {
@@ -883,6 +1085,9 @@ function isMissingCanvasImageSourceColumn(error: unknown) {
 function getCanvasImageErrorMessage(error: unknown) {
   const { code, message } = getCanvasErrorDetails(error);
 
+  if (code === "PGRST202") {
+    return `Reliable undo is not set up. Run ${CANVAS_SAVE_MIGRATION} in your Supabase SQL Editor.`;
+  }
   if (
     ["42703", "PGRST204"].includes(code) &&
     message.toLowerCase().includes("storage_provider")
@@ -943,6 +1148,13 @@ function getCanvasStateErrorMessage(error: unknown) {
     return `Canvas saving is not set up. Run ${CANVAS_STATE_MIGRATION} in your Supabase SQL Editor.`;
   }
   if (
+    code === "PGRST202" ||
+    (["42703", "PGRST204", "PGRST200"].includes(code) &&
+      /revision|project_canvas_states/i.test(message))
+  ) {
+    return `Reliable canvas saving is not set up. Run ${CANVAS_SAVE_MIGRATION} in your Supabase SQL Editor.`;
+  }
+  if (
     code === "42501" ||
     message.toLowerCase().includes("row-level security")
   ) {
@@ -975,10 +1187,26 @@ const CANVAS_MEDIA_R2_MIGRATION =
   "supabase/migrations/20261214014500_canvas_media_r2.sql";
 const CANVAS_STATE_MIGRATION =
   "supabase/migrations/20261213112500_project_canvas_state.sql";
+const CANVAS_SAVE_MIGRATION =
+  "supabase/migrations/20261214073000_canvas_save_reliability.sql";
 const CANVAS_VIDEO_AUTOPLAY_STORAGE_KEY = "supasight-canvas-video-autoplay";
+const CANVAS_RULERS_STORAGE_KEY = "supasight-canvas-rulers-visible";
+const CANVAS_RULER_LABELS_STORAGE_KEY = "supasight-canvas-ruler-labels-visible";
 const canvasVideoAutoplaySubscribers = new Set<() => void>();
+const canvasRulersVisibleSubscribers = new Set<() => void>();
+const canvasRulerLabelsVisibleSubscribers = new Set<() => void>();
 let canvasVideoAutoplayFallback = true;
 let canvasVideoAutoplayStorageErrorReported = false;
+let canvasRulersStorageErrorReported = false;
+let canvasRulerLabelsStorageErrorReported = false;
+
+function getCanvasRulersStorageKey(projectId: string | null) {
+  return `${CANVAS_RULERS_STORAGE_KEY}:${projectId ?? "local"}`;
+}
+
+function getCanvasRulerLabelsStorageKey(projectId: string | null) {
+  return `${CANVAS_RULER_LABELS_STORAGE_KEY}:${projectId ?? "local"}`;
+}
 
 function getCanvasVideoAutoplaySnapshot() {
   if (typeof window === "undefined") return true;
@@ -1030,6 +1258,114 @@ function saveCanvasVideoAutoplayPreference(value: boolean) {
   canvasVideoAutoplaySubscribers.forEach((listener) => listener());
 }
 
+function getCanvasRulersVisibleSnapshot(projectId: string | null) {
+  if (typeof window === "undefined") return true;
+
+  try {
+    const savedPreference = window.localStorage.getItem(
+      getCanvasRulersStorageKey(projectId),
+    );
+    return savedPreference === null ? true : savedPreference === "true";
+  } catch (error) {
+    if (!canvasRulersStorageErrorReported) {
+      console.error("Could not read the canvas ruler preference:", error);
+      canvasRulersStorageErrorReported = true;
+    }
+    return true;
+  }
+}
+
+function subscribeToCanvasRulersVisible(
+  projectId: string | null,
+  listener: () => void,
+) {
+  canvasRulersVisibleSubscribers.add(listener);
+  const storageKey = getCanvasRulersStorageKey(projectId);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === storageKey || event.key === null) listener();
+  };
+  window.addEventListener("storage", handleStorage);
+
+  return () => {
+    canvasRulersVisibleSubscribers.delete(listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function saveCanvasRulersVisiblePreference(
+  projectId: string | null,
+  visible: boolean,
+) {
+  try {
+    window.localStorage.setItem(
+      getCanvasRulersStorageKey(projectId),
+      String(visible),
+    );
+    canvasRulersStorageErrorReported = false;
+  } catch (error) {
+    if (!canvasRulersStorageErrorReported) {
+      console.error("Could not save the canvas ruler preference:", error);
+      canvasRulersStorageErrorReported = true;
+    }
+  }
+
+  canvasRulersVisibleSubscribers.forEach((listener) => listener());
+}
+
+function getCanvasRulerLabelsVisibleSnapshot(projectId: string | null) {
+  if (typeof window === "undefined") return true;
+
+  try {
+    const savedPreference = window.localStorage.getItem(
+      getCanvasRulerLabelsStorageKey(projectId),
+    );
+    return savedPreference === null ? true : savedPreference === "true";
+  } catch (error) {
+    if (!canvasRulerLabelsStorageErrorReported) {
+      console.error("Could not read the canvas ruler labels preference:", error);
+      canvasRulerLabelsStorageErrorReported = true;
+    }
+    return true;
+  }
+}
+
+function subscribeToCanvasRulerLabelsVisible(
+  projectId: string | null,
+  listener: () => void,
+) {
+  canvasRulerLabelsVisibleSubscribers.add(listener);
+  const storageKey = getCanvasRulerLabelsStorageKey(projectId);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === storageKey || event.key === null) listener();
+  };
+  window.addEventListener("storage", handleStorage);
+
+  return () => {
+    canvasRulerLabelsVisibleSubscribers.delete(listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function saveCanvasRulerLabelsVisiblePreference(
+  projectId: string | null,
+  visible: boolean,
+) {
+  try {
+    window.localStorage.setItem(
+      getCanvasRulerLabelsStorageKey(projectId),
+      String(visible),
+    );
+    canvasRulerLabelsStorageErrorReported = false;
+  } catch (error) {
+    if (!canvasRulerLabelsStorageErrorReported) {
+      console.error("Could not save the canvas ruler labels preference:", error);
+      canvasRulerLabelsStorageErrorReported = true;
+    }
+  }
+
+  canvasRulerLabelsVisibleSubscribers.forEach((listener) => listener());
+}
+
 const buttonClass =
   "flex items-center  cursor-pointer rounded-lg hover:bg-[#555] p-1 w-8 h-8 justify-center hover:bg-";
 const buttonClass2 =
@@ -1037,14 +1373,18 @@ const buttonClass2 =
 const buttonControls =
   "flex items-center  cursor-pointer rounded-lg bg-[#555] p-1 w-8 h-8 justify-center hover:bg-white/30";
 const commands = [
-  { label: "Copy", shortcut: "⌘ C" },
+  { label: "Copy", shortcut: "⌘  C" },
+  { label: "Paste", shortcut: "⌘  V" },
   { label: "Delete", shortcut: "⌫" },
-  { label: "Paste", shortcut: "⌘ V" },
-  { label: "Select all", shortcut: "⌘ A" },
-  { label: "Undo", shortcut: "⌘ Z" },
+  { label: "Undo", shortcut: "⌘  Z" },
+  { label: "Redo", shortcut: "⌘  Y" },
   { label: "Square", shortcut: "s" },
   { label: "circle", shortcut: "o" },
   { label: "line", shortcut: "l" },
+  { label: "forward", shortcut: "Shift + F" },
+  { label: "backward", shortcut: "Shift + B" },
+
+  { label: "Auto arrange", shortcut: "⌘ - Shift - K" },
 ];
 
 function CanvasPage({ projectId }: { projectId: string | null }) {
@@ -1062,6 +1402,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [canvasShapes, setCanvasShapes] = useState<CanvasShape[]>([]);
   const [canvasImages, setCanvasImagesState] = useState<CanvasImage[]>([]);
   const canvasImagesRef = useRef<CanvasImage[]>([]);
+  const canvasImagesLoadedRef = useRef(!isProjectId(projectId));
+  const [canvasItemOrder, setCanvasItemOrderState] = useState<string[]>([]);
+  const canvasItemOrderRef = useRef<string[]>([]);
   const undoHistoryRef = useRef<CanvasHistoryEntry[]>([]);
   const redoHistoryRef = useRef<CanvasHistoryEntry[]>([]);
   const [canUndoCanvasAction, setCanUndoCanvasAction] = useState(false);
@@ -1092,10 +1435,37 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     getCanvasVideoAutoplaySnapshot,
     () => true,
   );
+  const subscribeToCanvasRulers = useCallback(
+    (listener: () => void) =>
+      subscribeToCanvasRulersVisible(projectId, listener),
+    [projectId],
+  );
+  const getCanvasRulersVisible = useCallback(
+    () => getCanvasRulersVisibleSnapshot(projectId),
+    [projectId],
+  );
+  const canvasRulersVisible = useSyncExternalStore(
+    subscribeToCanvasRulers,
+    getCanvasRulersVisible,
+    () => true,
+  );
+  const subscribeToCanvasRulerLabels = useCallback(
+    (listener: () => void) =>
+      subscribeToCanvasRulerLabelsVisible(projectId, listener),
+    [projectId],
+  );
+  const getCanvasRulerLabelsVisible = useCallback(
+    () => getCanvasRulerLabelsVisibleSnapshot(projectId),
+    [projectId],
+  );
+  const canvasRulerLabelsVisible = useSyncExternalStore(
+    subscribeToCanvasRulerLabels,
+    getCanvasRulerLabelsVisible,
+    () => true,
+  );
   const [playingCanvasVideoIds, setPlayingCanvasVideoIds] = useState(
     () => new Set<string>(),
   );
-  const commandRows = Math.ceil(commands.length / 4);
   const menuRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const zoomPanelRef = useRef<HTMLDivElement>(null);
@@ -1107,6 +1477,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const canvasShapeIdRef = useRef(0);
   const canvasStateRef = useRef<CanvasState>({
     shapes: [],
+    itemOrder: [],
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -1115,6 +1486,17 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     snapToGrid: false,
   });
   const canvasStateLoadedRef = useRef(!isProjectId(projectId));
+  // Saving stays off until the load confirms the signed-in user owns the
+  // project, so viewers and failed loads never overwrite the saved canvas.
+  const canvasCanSaveRef = useRef(false);
+  const canvasStateProjectRef = useRef<string | null>(null);
+  const canvasStateRevisionRef = useRef(0);
+  const canvasStateChangeRef = useRef(0);
+  const canvasStateSavedChangeRef = useRef(0);
+  const canvasStateSavingRef = useRef(false);
+  const canvasStateRetryDelayRef = useRef(0);
+  const canvasAccessTokenRef = useRef<string | null>(null);
+  const [canvasReloadKey, setCanvasReloadKey] = useState(0);
   const canvasStateSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -1133,19 +1515,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     height: number;
   } | null>(null);
 
-  function setCanvasImages(
-    update: CanvasImage[] | ((images: CanvasImage[]) => CanvasImage[]),
-  ) {
-    const images =
-      typeof update === "function" ? update(canvasImagesRef.current) : update;
-    canvasImagesRef.current = images;
-    setCanvasImagesState(images);
-  }
-
   function getCanvasSnapshot(): CanvasSnapshot {
     return {
       shapes: canvasStateRef.current.shapes.map((shape) => ({ ...shape })),
       images: canvasImagesRef.current.map((image) => ({ ...image })),
+      itemOrder: [...canvasItemOrderRef.current],
     };
   }
 
@@ -1179,47 +1553,196 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return { ...snapshot, images };
   }
 
+  // Saves pending canvas changes now. keepalive lets the request finish after
+  // the tab closes. Failed saves retry with backoff; a save from a stale tab
+  // reloads the latest canvas instead of overwriting it.
+  const flushCanvasStateSave = useCallback(
+    (keepalive = false) => {
+      const canvasProjectId = projectId;
+
+      function flush(useKeepalive: boolean) {
+        if (canvasStateSaveTimerRef.current) {
+          clearTimeout(canvasStateSaveTimerRef.current);
+          canvasStateSaveTimerRef.current = null;
+        }
+        if (canvasStateSavedChangeRef.current >= canvasStateChangeRef.current) {
+          return;
+        }
+
+        canvasStateSaveQueueRef.current = canvasStateSaveQueueRef.current.then(
+          async () => {
+            const change = canvasStateChangeRef.current;
+            if (
+              !isProjectId(canvasProjectId) ||
+              !canvasCanSaveRef.current ||
+              canvasStateProjectRef.current !== canvasProjectId ||
+              canvasStateSavedChangeRef.current >= change
+            ) {
+              return;
+            }
+
+            const state = canvasStateRef.current;
+            canvasStateSavingRef.current = true;
+            try {
+              canvasStateRevisionRef.current = await sendCanvasStateSave(
+                {
+                  target_project_id: canvasProjectId,
+                  expected_revision: canvasStateRevisionRef.current,
+                  next_shapes: state.shapes,
+                  next_item_order: state.itemOrder,
+                  next_pan_x: state.panX,
+                  next_pan_y: state.panY,
+                  next_zoom: state.zoom,
+                  next_grid_visible: state.gridVisible,
+                  next_grid_opacity: state.gridOpacity,
+                  next_snap_to_grid: state.snapToGrid,
+                },
+                useKeepalive ? canvasAccessTokenRef.current : null,
+              );
+              canvasStateSavedChangeRef.current = change;
+              canvasStateRetryDelayRef.current = 0;
+            } catch (error) {
+              console.error("Could not save project canvas state:", error);
+              const { code } = getCanvasErrorDetails(error);
+              if (code === CANVAS_STATE_CONFLICT_CODE) {
+                canvasCanSaveRef.current = false;
+                canvasStateSavedChangeRef.current = canvasStateChangeRef.current;
+                undoHistoryRef.current = [];
+                redoHistoryRef.current = [];
+                setCanUndoCanvasAction(false);
+                setCanRedoCanvasAction(false);
+                setCanvasError(
+                  "This canvas was changed in another tab or window. Showing the latest version; your last change was not saved.",
+                );
+                setCanvasReloadKey((key) => key + 1);
+                return;
+              }
+              if (code === "42501") {
+                canvasCanSaveRef.current = false;
+                setCanvasError(getCanvasStateErrorMessage(error));
+                return;
+              }
+
+              const delay = Math.min(
+                30_000,
+                Math.max(2_000, canvasStateRetryDelayRef.current * 2),
+              );
+              canvasStateRetryDelayRef.current = delay;
+              setCanvasError(
+                `${getCanvasStateErrorMessage(error)} Retrying in ${Math.round(delay / 1000)}s.`,
+              );
+              if (!canvasStateSaveTimerRef.current) {
+                canvasStateSaveTimerRef.current = setTimeout(
+                  () => flush(false),
+                  delay,
+                );
+              }
+            } finally {
+              canvasStateSavingRef.current = false;
+            }
+          },
+        );
+      }
+
+      flush(keepalive);
+    },
+    [projectId],
+  );
+
   const scheduleCanvasStateSave = useCallback(() => {
-    const canvasProjectId = projectId;
-    if (!isProjectId(canvasProjectId) || !canvasStateLoadedRef.current) return;
+    if (
+      !isProjectId(projectId) ||
+      !canvasStateLoadedRef.current ||
+      !canvasCanSaveRef.current
+    ) {
+      return;
+    }
+    canvasStateChangeRef.current += 1;
     if (canvasStateSaveTimerRef.current) {
       clearTimeout(canvasStateSaveTimerRef.current);
     }
+    canvasStateSaveTimerRef.current = setTimeout(
+      () => flushCanvasStateSave(),
+      400,
+    );
+  }, [projectId, flushCanvasStateSave]);
 
-    canvasStateSaveTimerRef.current = setTimeout(() => {
-      canvasStateSaveTimerRef.current = null;
-      const state = {
-        ...canvasStateRef.current,
-        shapes: [...canvasStateRef.current.shapes],
-      };
-      canvasStateSaveQueueRef.current = canvasStateSaveQueueRef.current.then(
-        async () => {
-          try {
-            const { error } = await createBrowserSupabaseClient()
-              .from("project_canvas_states")
-              .upsert(
-                {
-                  project_id: canvasProjectId,
-                  shapes: state.shapes,
-                  pan_x: state.panX,
-                  pan_y: state.panY,
-                  zoom: state.zoom,
-                  grid_visible: state.gridVisible,
-                  grid_opacity: state.gridOpacity,
-                  snap_to_grid: state.snapToGrid,
-                  updated_at: new Date().toISOString(),
-                },
-                { onConflict: "project_id" },
-              );
-            if (error) throw error;
-          } catch (error) {
-            console.error("Could not save project canvas state:", error);
-            setCanvasError(getCanvasStateErrorMessage(error));
-          }
-        },
+  useEffect(() => {
+    const { data } = createBrowserSupabaseClient().auth.onAuthStateChange(
+      (_event, session) => {
+        canvasAccessTokenRef.current = session?.access_token ?? null;
+      },
+    );
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    const flushWhenHidden = () => {
+      if (document.visibilityState === "hidden") flushCanvasStateSave(true);
+    };
+    const flushOnPageHide = () => flushCanvasStateSave(true);
+    const warnAboutUnsavedCanvas = (event: BeforeUnloadEvent) => {
+      if (
+        canvasStateSavedChangeRef.current >= canvasStateChangeRef.current &&
+        !canvasStateSavingRef.current
+      ) {
+        return;
+      }
+      flushCanvasStateSave(true);
+      event.preventDefault();
+    };
+
+    document.addEventListener("visibilitychange", flushWhenHidden);
+    window.addEventListener("pagehide", flushOnPageHide);
+    window.addEventListener("beforeunload", warnAboutUnsavedCanvas);
+    return () => {
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      window.removeEventListener("pagehide", flushOnPageHide);
+      window.removeEventListener("beforeunload", warnAboutUnsavedCanvas);
+      flushCanvasStateSave();
+    };
+  }, [flushCanvasStateSave]);
+
+  const updateCanvasItemOrder = useCallback(
+    (itemOrder: string[]) => {
+      canvasItemOrderRef.current = itemOrder;
+      canvasStateRef.current = { ...canvasStateRef.current, itemOrder };
+      setCanvasItemOrderState(itemOrder);
+      scheduleCanvasStateSave();
+    },
+    [scheduleCanvasStateSave],
+  );
+
+  const syncCanvasItemOrder = useCallback(
+    (shapes: CanvasShape[], images: CanvasImage[]) => {
+      const itemOrder = normalizeCanvasItemOrder(
+        canvasItemOrderRef.current,
+        shapes,
+        images,
       );
-    }, 400);
-  }, [projectId]);
+      if (
+        itemOrder.length === canvasItemOrderRef.current.length &&
+        itemOrder.every(
+          (key, index) => key === canvasItemOrderRef.current[index],
+        )
+      ) {
+        return;
+      }
+      updateCanvasItemOrder(itemOrder);
+    },
+    [updateCanvasItemOrder],
+  );
+
+  const setCanvasImages = useCallback(
+    (update: CanvasImage[] | ((images: CanvasImage[]) => CanvasImage[])) => {
+      const images =
+        typeof update === "function" ? update(canvasImagesRef.current) : update;
+      canvasImagesRef.current = images;
+      setCanvasImagesState(images);
+      syncCanvasItemOrder(canvasStateRef.current.shapes, images);
+    },
+    [syncCanvasItemOrder],
+  );
 
   function updateCanvasShapes(
     update: (shapes: CanvasShape[]) => CanvasShape[],
@@ -1227,12 +1750,14 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     const shapes = update(canvasStateRef.current.shapes);
     canvasStateRef.current = { ...canvasStateRef.current, shapes };
     setCanvasShapes(shapes);
+    syncCanvasItemOrder(shapes, canvasImagesRef.current);
     scheduleCanvasStateSave();
   }
 
   const setCanvasPan = useCallback(
     (x: number, y: number) => {
       canvasPanRef.current = { x, y };
+      updateCanvasRulerTransform(x, y, canvasZoomRef.current);
       canvasStateRef.current = {
         ...canvasStateRef.current,
         panX: x,
@@ -1256,6 +1781,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         Math.max(MIN_CANVAS_ZOOM, nextZoom),
       );
       canvasZoomRef.current = zoom;
+      updateCanvasRulerTransform(
+        canvasPanRef.current.x,
+        canvasPanRef.current.y,
+        zoom,
+      );
       canvasStateRef.current = { ...canvasStateRef.current, zoom };
       setCanvasZoom(zoom);
       scheduleCanvasStateSave();
@@ -1279,6 +1809,14 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     canvasStateRef.current = { ...canvasStateRef.current, snapToGrid };
     setSnapToGrid(snapToGrid);
     scheduleCanvasStateSave();
+  }
+
+  function updateCanvasRulersVisible(visible: boolean) {
+    saveCanvasRulersVisiblePreference(projectId, visible);
+  }
+
+  function updateCanvasRulerLabelsVisible(visible: boolean) {
+    saveCanvasRulerLabelsVisiblePreference(projectId, visible);
   }
 
   function changeCanvasZoom(direction: -1 | 1) {
@@ -1332,6 +1870,38 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         setCanvasError("Could not autoplay this video. Use its play button.");
       });
     });
+  }
+
+  function handleCanvasVideoMouseEnter(
+    event: ReactMouseEvent<HTMLVideoElement>,
+  ) {
+    const video = event.currentTarget;
+    if (!video.paused) {
+      video.muted = false;
+      return;
+    }
+
+    video.muted = true;
+    void video
+      .play()
+      .then(() => {
+        video.muted = !video.matches(":hover");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        console.error("Could not autoplay canvas video on hover:", error);
+        setCanvasError("Could not autoplay this video. Use its play button.");
+      });
+  }
+
+  function handleCanvasVideoMouseLeave(
+    event: ReactMouseEvent<HTMLVideoElement>,
+  ) {
+    const video = event.currentTarget;
+    video.muted = true;
+    if (!canvasVideoAutoplay) video.pause();
   }
 
   function toggleCanvasVideoPlayback(
@@ -1391,6 +1961,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (!event.isPrimary || event.button !== 0) return;
 
     const eventTarget = event.target instanceof Element ? event.target : null;
+    if (eventTarget?.closest("[data-canvas-text-editor]")) return;
     const linkAnchor = eventTarget?.closest<HTMLElement>(
       "[data-canvas-link-anchor]",
     );
@@ -1505,7 +2076,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (activeTool !== "Shape") return;
     if (
       event.target instanceof Element &&
-      event.target.closest("[data-canvas-image-id]")
+      event.target.closest("[data-canvas-image-id], [data-canvas-shape-id]")
     ) {
       return;
     }
@@ -1515,14 +2086,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     canvasRef.current?.focus({ preventScroll: true });
     const id = canvasShapeIdRef.current++;
     const before = getCanvasSnapshot();
+    const newShape: CanvasShape = {
+      id,
+      kind: selectedShape,
+      x: position.x,
+      y: position.y,
+    };
     updateCanvasShapes((shapesOnCanvas) => [
       ...shapesOnCanvas,
-      {
-        id,
-        kind: selectedShape,
-        x: position.x,
-        y: position.y,
-      },
+      newShape,
     ]);
     recordCanvasHistory(before, getCanvasSnapshot());
     setSelectedCanvasItem(`shape:${id}`);
@@ -1677,225 +2249,131 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       throw new Error("Open a saved project before changing image history.");
     }
 
-    const client = imagesChanged ? createBrowserSupabaseClient() : null;
-    const bucket = client?.storage.from(CANVAS_IMAGE_BUCKET);
-    const restoredImages: CanvasImage[] = [];
+    const currentById = new Map(currentImages.map((image) => [image.id, image]));
+    const targetIds = new Set(targetImages.map((image) => image.id));
+    const restoredTargets = targetImages.filter(
+      (target) => !currentById.has(target.id),
+    );
+    const updatedTargets = targetImages.filter((target) => {
+      const current = currentById.get(target.id);
+      return (
+        current &&
+        (target.fileName !== current.fileName ||
+          target.x !== current.x ||
+          target.y !== current.y)
+      );
+    });
+    const removedImages = currentImages.filter(
+      (image) => !targetIds.has(image.id),
+    );
+    const signedUrls = new Map<string, string>();
 
-    for (const target of targetImages) {
-      const current = currentImages.find((image) => image.id === target.id);
-      if (!current) {
-        if (!client || !isProjectId(projectId)) {
-          throw new Error(
-            "Open a saved project before changing image history.",
-          );
-        }
-
-        if (!target.storagePath && target.sourceUrl) {
-          const { error } = await client.from("project_canvas_images").upsert(
-            {
-              id: target.id,
-              project_id: projectId,
-              storage_path: null,
-              storage_provider: target.storageProvider,
-              source_url: target.sourceUrl,
-              file_name: target.fileName,
-              mime_type: null,
-              file_size: null,
-              x: target.x,
-              y: target.y,
-              created_at: target.createdAt,
-            },
-            { onConflict: "id" },
-          );
-          if (error) throw error;
-          restoredImages.push({
-            ...target,
-            signedUrl: target.sourceUrl,
-            sourceFile: undefined,
-          });
-          continue;
-        }
-
-        if (
-          !target.storagePath ||
-          !target.sourceFile ||
-          !target.mimeType ||
-          !bucket
-        ) {
+    if (imagesChanged && isProjectId(projectId)) {
+      const filesToRestore = restoredTargets.filter(
+        (target) => target.storagePath,
+      );
+      for (const target of filesToRestore) {
+        if (!target.sourceFile || !target.mimeType) {
           throw new Error(
             "The image file is unavailable for restoring this change.",
           );
         }
+      }
 
-        const storagePath = target.storagePath;
-        let signedUrl: string;
-        if (target.storageProvider === "r2") {
-          const upload = await getCanvasMediaUpload(
+      // Put the files back first, then apply every row change in one
+      // transaction. If that fails, the restored files are deleted again.
+      const uploadedObjects: StoredCanvasMedia[] = [];
+      try {
+        const r2Targets = filesToRestore.filter(
+          (target) => target.storageProvider === "r2",
+        );
+        if (r2Targets.length > 0) {
+          const uploads = await getCanvasMediaUploads(
             projectId,
-            target.sourceFile,
-            storagePath,
+            r2Targets.map((target) => ({
+              file: target.sourceFile as File,
+              storagePath: target.storagePath as string,
+            })),
           );
-          try {
-            await uploadCanvasMediaToR2(target.sourceFile, upload.uploadUrl);
-          } catch (error) {
-            await removeIncompleteCanvasImage(
-              projectId,
-              storagePath,
-              target.storageProvider,
-            );
-            throw error;
+          uploadedObjects.push(
+            ...uploads.map((upload) => ({
+              storagePath: upload.storagePath,
+              storageProvider: "r2" as const,
+            })),
+          );
+          const transfers = await settleWithConcurrency(
+            uploads.map((upload, index) => ({ upload, target: r2Targets[index] })),
+            CANVAS_MEDIA_PARALLEL_TRANSFERS,
+            ({ upload, target }) =>
+              uploadCanvasMediaToR2(target.sourceFile as File, upload.uploadUrl),
+          );
+          const failedTransfer = transfers.find(
+            (result) => result.status === "rejected",
+          );
+          if (failedTransfer?.status === "rejected") throw failedTransfer.reason;
+          for (const upload of uploads) {
+            signedUrls.set(upload.storagePath, upload.signedUrl);
           }
-          signedUrl = upload.signedUrl;
-        } else {
-          try {
+        }
+
+        const supabaseTargets = filesToRestore.filter(
+          (target) => target.storageProvider === "supabase",
+        );
+        if (supabaseTargets.length > 0) {
+          const bucket =
+            createBrowserSupabaseClient().storage.from(CANVAS_IMAGE_BUCKET);
+          for (const target of supabaseTargets) {
+            const storagePath = target.storagePath as string;
+            uploadedObjects.push({ storagePath, storageProvider: "supabase" });
             const { error: uploadError } = await bucket.upload(
               storagePath,
-              target.sourceFile,
-              { contentType: target.mimeType, upsert: true },
+              target.sourceFile as File,
+              { contentType: target.mimeType as string, upsert: true },
             );
             if (uploadError) throw uploadError;
-
-            const { data: signed, error: signedUrlError } =
-              await bucket.createSignedUrl(
-                storagePath,
-                CANVAS_IMAGE_URL_TTL,
-              );
-            if (signedUrlError || !signed) {
-              throw (
-                signedUrlError ??
-                new Error("Could not prepare the image preview.")
-              );
+          }
+          const { data: signed, error: signedUrlError } =
+            await bucket.createSignedUrls(
+              supabaseTargets.map((target) => target.storagePath as string),
+              CANVAS_IMAGE_URL_TTL,
+            );
+          if (signedUrlError) throw signedUrlError;
+          for (const entry of signed ?? []) {
+            if (entry.path && entry.signedUrl) {
+              signedUrls.set(entry.path, entry.signedUrl);
             }
-            signedUrl = signed.signedUrl;
-          } catch (error) {
-            await removeIncompleteCanvasImage(
-              projectId,
-              storagePath,
-              target.storageProvider,
-            );
-            throw error;
           }
         }
 
-        try {
-          const { error: restoreError } = await client
-            .from("project_canvas_images")
-            .upsert(
-              {
-                id: target.id,
-                project_id: projectId,
-                storage_path: storagePath,
-                storage_provider: target.storageProvider,
-                source_url: target.sourceUrl,
-                file_name: target.fileName,
-                mime_type: target.mimeType,
-                file_size: target.fileSize,
-                x: target.x,
-                y: target.y,
-                created_at: target.createdAt,
-              },
-              { onConflict: "id" },
-            );
-          if (restoreError) throw restoreError;
-
-          restoredImages.push({
-            ...target,
-              signedUrl,
-            sourceFile: undefined,
-          });
-        } catch (error) {
-          const { error: rowCleanupError } = await client
-            .from("project_canvas_images")
-            .delete()
-            .eq("id", target.id)
-            .eq("project_id", projectId);
-          try {
-            await removeCanvasMediaObject(
-              projectId,
-              storagePath,
-              target.storageProvider,
-            );
-          } catch (fileCleanupError) {
-            console.error(
-              "Could not clean up an incomplete canvas history restore:",
-              {
-                rowCleanupError,
-                fileCleanupError,
-              },
-            );
-          }
-          if (rowCleanupError) {
-            console.error(
-              "Could not remove incomplete canvas history metadata:",
-              rowCleanupError,
-            );
-          }
-          throw error;
-        }
-        continue;
-      }
-
-      const restoredImage = {
-        ...target,
-        signedUrl: current.signedUrl,
-        sourceFile: undefined,
-      };
-      if (
-        target.fileName !== current.fileName ||
-        target.x !== current.x ||
-        target.y !== current.y
-      ) {
-        if (!client || !isProjectId(projectId)) {
-          throw new Error(
-            "Open a saved project before changing image history.",
-          );
-        }
-        const { data, error } = await client
-          .from("project_canvas_images")
-          .update({
-            file_name: target.fileName,
-            x: target.x,
-            y: target.y,
-          })
-          .eq("id", target.id)
-          .eq("project_id", projectId)
-          .select("id")
-          .maybeSingle();
+        const { error } = await createBrowserSupabaseClient().rpc(
+          "apply_canvas_image_changes",
+          {
+            target_project_id: projectId,
+            upsert_images: [...restoredTargets, ...updatedTargets].map(
+              toCanvasImageRow,
+            ),
+            delete_image_ids: removedImages.map((image) => image.id),
+          },
+        );
         if (error) throw error;
-        if (!data) {
-          throw new Error(
-            "You do not have permission to change image history.",
-          );
-        }
+      } catch (error) {
+        await removeIncompleteCanvasMedia(projectId, uploadedObjects);
+        throw error;
       }
-      restoredImages.push(restoredImage);
-    }
 
-    const removedImages = currentImages.filter(
-      (image) => !targetImages.some((target) => target.id === image.id),
-    );
-    for (const image of removedImages) {
-      if (!client || !isProjectId(projectId)) {
-        throw new Error("Open a saved project before changing image history.");
-      }
-      const { data, error } = await client
-        .from("project_canvas_images")
-        .delete()
-        .eq("id", image.id)
-        .eq("project_id", projectId)
-        .select("id")
-        .maybeSingle();
-      if (error) throw error;
-      if (!data)
-        throw new Error("You do not have permission to change image history.");
-
-      if (image.storagePath) {
+      const removedFiles = removedImages.flatMap((image) =>
+        image.storagePath
+          ? [
+              {
+                storagePath: image.storagePath,
+                storageProvider: image.storageProvider,
+              },
+            ]
+          : [],
+      );
+      if (removedFiles.length > 0) {
         try {
-          await removeCanvasMediaObject(
-            projectId,
-            image.storagePath,
-            image.storageProvider,
-          );
+          await removeCanvasMediaObjects(projectId, removedFiles);
         } catch (storageError) {
           console.error(
             "Could not remove inspiration image during history change:",
@@ -1908,8 +2386,18 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       }
     }
 
+    const restoredImages = targetImages.map((target) => ({
+      ...target,
+      signedUrl: currentById.get(target.id)?.signedUrl ??
+        (target.storagePath
+          ? (signedUrls.get(target.storagePath) ?? "")
+          : (target.sourceUrl ?? "")),
+      sourceFile: undefined,
+    }));
+
     updateCanvasShapes(() => snapshot.shapes);
     setCanvasImages(restoredImages);
+    updateCanvasItemOrder(snapshot.itemOrder);
     setImageDetails((current) =>
       current
         ? (restoredImages.find((image) => image.id === current.id) ?? null)
@@ -1978,6 +2466,161 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     void applyCanvasHistory("redo");
   }
 
+  function moveSelectedCanvasItem(direction: -1 | 1) {
+    if (!selectedCanvasItem) return false;
+
+    const order = canvasItemOrderRef.current;
+    const currentIndex = order.indexOf(selectedCanvasItem);
+    if (currentIndex < 0) return false;
+
+    const nextIndex = currentIndex + direction;
+    if (nextIndex < 0 || nextIndex >= order.length) return true;
+
+    const before = getCanvasSnapshot();
+    const nextOrder = [...order];
+    [nextOrder[currentIndex], nextOrder[nextIndex]] = [
+      nextOrder[nextIndex],
+      nextOrder[currentIndex],
+    ];
+    updateCanvasItemOrder(nextOrder);
+    recordCanvasHistory(before, getCanvasSnapshot());
+    return true;
+  }
+
+  async function autoArrangeCanvas() {
+    if (
+      applyingCanvasHistoryRef.current ||
+      isUploadingImages ||
+      isImportingLink ||
+      isSavingImageName ||
+      isSavingCanvasImagePosition ||
+      pendingCanvasImageDeletes > 0 ||
+      deletingCanvasImageIdsRef.current.size > 0
+    ) {
+      return;
+    }
+
+    const before = getCanvasSnapshot();
+    if (before.shapes.length + before.images.length < 2) return;
+    if (isProjectId(projectId) && !canvasImagesLoadedRef.current) {
+      setCanvasError("Wait for canvas images to finish loading.");
+      return;
+    }
+
+    const canvas = canvasRef.current;
+    const world = canvasWorldRef.current;
+    const bounds = canvas?.getBoundingClientRect();
+    if (!canvas || !world || !bounds) return;
+
+    const zoom = Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM);
+    const itemElements = new Map<string, HTMLElement>();
+    world
+      .querySelectorAll<HTMLElement>(
+        "[data-canvas-shape-id], [data-canvas-image-id]",
+      )
+      .forEach((element) => {
+        const key = element.dataset.canvasImageId
+          ? `image:${element.dataset.canvasImageId}`
+          : element.dataset.canvasShapeId
+            ? `shape:${element.dataset.canvasShapeId}`
+            : null;
+        if (key) itemElements.set(key, element);
+      });
+
+    const shapesByKey = new Map(
+      before.shapes.map((shape) => [`shape:${shape.id}`, shape]),
+    );
+    const orderedKeys = normalizeCanvasItemOrder(
+      canvasItemOrderRef.current,
+      before.shapes,
+      before.images,
+    );
+    const layoutItems = orderedKeys.map((key) => {
+      const rect = itemElements.get(key)?.getBoundingClientRect();
+      const shape = shapesByKey.get(key);
+      const width =
+        rect && rect.width > 0
+          ? rect.width / zoom
+          : shape?.kind === "Link"
+            ? 256
+            : shape
+              ? 120
+              : 256;
+      const height =
+        rect && rect.height > 0
+          ? rect.height / zoom
+          : shape?.kind === "Link"
+            ? 64
+            : shape
+              ? 120
+              : 192;
+      return { key, width, height };
+    });
+
+    const viewportCenterX = -canvasPanRef.current.x / zoom;
+    const viewportCenterY = -canvasPanRef.current.y / zoom;
+    const margin = 32 / zoom;
+    const placements = layoutCanvasItemsMasonry(layoutItems, {
+      centerX: viewportCenterX,
+      topY: viewportCenterY - bounds.height / (2 * zoom) + margin,
+      availableWidth: (bounds.width - 64) / zoom,
+    });
+    const placementByKey = new Map(
+      placements.map((placement) => [placement.key, placement]),
+    );
+    const after: CanvasSnapshot = {
+      ...before,
+      shapes: before.shapes.map((shape) => {
+        const position = placementByKey.get(`shape:${shape.id}`);
+        return position ? { ...shape, x: position.x, y: position.y } : shape;
+      }),
+      images: before.images.map((image) => {
+        const position = placementByKey.get(`image:${image.id}`);
+        return position ? { ...image, x: position.x, y: position.y } : image;
+      }),
+    };
+    const hasChanges =
+      after.shapes.some((shape, index) => {
+        const previous = before.shapes[index];
+        return shape.x !== previous.x || shape.y !== previous.y;
+      }) ||
+      after.images.some((image, index) => {
+        const previous = before.images[index];
+        return image.x !== previous.x || image.y !== previous.y;
+      });
+    if (!hasChanges) return;
+
+    applyingCanvasHistoryRef.current = true;
+    setIsApplyingCanvasHistory(true);
+    setCanvasError(null);
+    try {
+      await restoreCanvasSnapshot(after);
+      applyingCanvasHistoryRef.current = false;
+      setIsApplyingCanvasHistory(false);
+      recordCanvasHistory(before, after);
+    } catch (error) {
+      console.error("Could not arrange canvas items:", error);
+      setCanvasError(
+        `Could not arrange canvas items. ${
+          error instanceof Error
+            ? error.message
+            : getCanvasImageErrorMessage(error)
+        }`,
+      );
+    } finally {
+      applyingCanvasHistoryRef.current = false;
+      setIsApplyingCanvasHistory(false);
+    }
+  }
+
+  function runAutoArrangeCommand() {
+    setCommandMenuOpen(false);
+    setShapePickerOpen(false);
+    setActiveTool("Select");
+    canvasRef.current?.focus({ preventScroll: true });
+    void autoArrangeCanvas();
+  }
+
   async function deleteCanvasImage(image: CanvasImage) {
     if (
       applyingCanvasHistoryRef.current ||
@@ -2042,12 +2685,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           imageData = data;
         }
 
-        const lastModified = Date.parse(image.createdAt);
         sourceFile = new File([imageData], image.fileName, {
           type: image.mimeType ?? "",
-          lastModified: Number.isFinite(lastModified)
-            ? lastModified
-            : Date.now(),
+          lastModified: getCanvasImageLastModified(image.createdAt),
         });
       }
       if (sourceFile) {
@@ -2070,14 +2710,14 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       if (error) throw error;
       if (!data)
         throw new Error("You do not have permission to delete this image.");
-
       try {
         if (image.storagePath) {
-          await removeCanvasMediaObject(
-            projectId,
-            image.storagePath,
-            image.storageProvider,
-          );
+          await removeCanvasMediaObjects(projectId, [
+            {
+              storagePath: image.storagePath,
+              storageProvider: image.storageProvider,
+            },
+          ]);
         }
       } catch (storageError) {
         console.error(
@@ -2095,25 +2735,26 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       const hasLaterHistoryActions =
         deleteHistoryIndex < 0 ||
         deleteHistoryIndex < undoHistoryRef.current.length - 1;
-      if (deleteHistoryIndex >= 0) {
-        undoHistoryRef.current.splice(deleteHistoryIndex, 1);
-      }
-      const historyEntriesToRestore =
-        deleteHistoryIndex >= 0
-          ? undoHistoryRef.current.slice(deleteHistoryIndex)
-          : undoHistoryRef.current;
-      for (const entry of historyEntriesToRestore) {
-        entry.before = restoreImageInCanvasSnapshot(
-          entry.before,
-          imageForRollback,
-          imageIndex,
-        );
-        entry.after = restoreImageInCanvasSnapshot(
-          entry.after,
-          imageForRollback,
-          imageIndex,
-        );
-      }
+      undoHistoryRef.current = undoHistoryRef.current
+        .filter((_, index) => index !== deleteHistoryIndex)
+        .map((entry, index) => {
+          if (deleteHistoryIndex >= 0 && index < deleteHistoryIndex) {
+            return entry;
+          }
+
+          return {
+            before: restoreImageInCanvasSnapshot(
+              entry.before,
+              imageForRollback,
+              imageIndex,
+            ),
+            after: restoreImageInCanvasSnapshot(
+              entry.after,
+              imageForRollback,
+              imageIndex,
+            ),
+          };
+        });
       if (!hasLaterHistoryActions) {
         redoHistoryRef.current = redoBeforeDelete;
       }
@@ -2242,98 +2883,134 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     void deleteCanvasItem(selectedCanvasItem);
   }
 
-  async function removeIncompleteCanvasImage(
+  async function removeIncompleteCanvasMedia(
     projectId: string,
-    storagePath: string,
-    storageProvider: "supabase" | "r2",
+    objects: StoredCanvasMedia[],
   ) {
+    if (objects.length === 0) return;
     try {
-      await removeCanvasMediaObject(projectId, storagePath, storageProvider);
+      await removeCanvasMediaObjects(projectId, objects);
     } catch (error) {
+      // Left-over files are removed by the daily orphan sweep.
       console.error("Could not remove an incomplete image upload:", error);
     }
   }
 
-  async function uploadCanvasImage(
-    file: File,
-    projectId: string,
-    position: { x: number; y: number },
-    sourceUrl: string | null = null,
-  ): Promise<CanvasImage> {
+  function getCanvasUploadProblem(file: File) {
     if (!isSupportedCanvasImageType(file.type)) {
-      throw new Error(
-        "Choose a PNG, JPEG, WebP, GIF, AVIF image, or an MP4/WebM video.",
-      );
+      return "Choose a PNG, JPEG, WebP, GIF, AVIF image, or an MP4/WebM video.";
     }
     const maxSize = isCanvasVideoType(file.type)
       ? CANVAS_VIDEO_MAX_SIZE
       : CANVAS_IMAGE_MAX_SIZE;
     if (file.size === 0 || file.size > maxSize) {
-      throw new Error(
-        isCanvasVideoType(file.type)
-          ? "Videos must be 50 MB or smaller."
-          : "Images must be 10 MB or smaller.",
-      );
+      return isCanvasVideoType(file.type)
+        ? "Videos must be 50 MB or smaller."
+        : "Images must be 10 MB or smaller.";
     }
     if (!file.name.trim() || file.name.length > 255) {
-      throw new Error("Image file names must be between 1 and 255 characters.");
+      return "Image file names must be between 1 and 255 characters.";
     }
+    return null;
+  }
 
-    const upload = await getCanvasMediaUpload(projectId, file);
-    try {
-      await uploadCanvasMediaToR2(file, upload.uploadUrl);
-    } catch (error) {
-      await removeIncompleteCanvasImage(
-        projectId,
-        upload.storagePath,
-        "r2",
-      );
-      throw error;
-    }
-
-    const client = createBrowserSupabaseClient();
-    const { data: image, error: insertError } = await client
-      .from("project_canvas_images")
-      .insert({
-        project_id: projectId,
-        storage_path: upload.storagePath,
-        storage_provider: "r2",
-        source_url: sourceUrl,
-        file_name: file.name,
-        mime_type: file.type,
-        file_size: file.size,
-        x: position.x,
-        y: position.y,
-      })
-      .select(
-        "id, storage_path, storage_provider, source_url, file_name, mime_type, file_size, x, y, created_at",
-      )
-      .single();
-
-    if (insertError || !image) {
-      await removeIncompleteCanvasImage(
-        projectId,
-        upload.storagePath,
-        "r2",
-      );
-      throw (
-        insertError ?? new Error("Could not save the image to this project.")
-      );
-    }
-
-    return {
-      id: image.id,
-      storageProvider: image.storage_provider,
-      storagePath: image.storage_path,
-      sourceUrl: image.source_url,
-      fileName: image.file_name,
-      fileSize: image.file_size,
-      mimeType: image.mime_type,
-      createdAt: image.created_at,
-      x: image.x,
-      y: image.y,
-      signedUrl: upload.signedUrl,
+  // Uploads files with one signing request, parallel transfers to R2, and one
+  // insert for all rows. Files whose rows are not saved are deleted again.
+  async function uploadCanvasFiles(
+    projectId: string,
+    entries: {
+      file: File;
+      position: { x: number; y: number };
+      sourceUrl: string | null;
+    }[],
+  ) {
+    const failures: string[] = [];
+    const failAll = (items: typeof entries, error: unknown) => {
+      const message = getCanvasImageErrorMessage(error);
+      failures.push(...items.map(({ file }) => `${file.name}: ${message}`));
     };
+
+    const valid = entries.filter(({ file }) => {
+      const problem = getCanvasUploadProblem(file);
+      if (problem) failures.push(`${file.name}: ${problem}`);
+      return !problem;
+    });
+    if (valid.length === 0) return { uploaded: [], failures };
+
+    let uploads: CanvasMediaUpload[];
+    try {
+      uploads = await getCanvasMediaUploads(
+        projectId,
+        valid.map(({ file }) => ({ file })),
+      );
+    } catch (error) {
+      failAll(valid, error);
+      return { uploaded: [], failures };
+    }
+
+    const transfers = await settleWithConcurrency(
+      valid.map((entry, index) => ({ entry, upload: uploads[index] })),
+      CANVAS_MEDIA_PARALLEL_TRANSFERS,
+      ({ entry, upload }) => uploadCanvasMediaToR2(entry.file, upload.uploadUrl),
+    );
+    const transferred: { entry: (typeof entries)[number]; upload: CanvasMediaUpload }[] = [];
+    const incomplete: StoredCanvasMedia[] = [];
+    transfers.forEach((result, index) => {
+      const entry = valid[index];
+      const upload = uploads[index];
+      if (result.status === "fulfilled") {
+        transferred.push({ entry, upload });
+        return;
+      }
+      console.error(`Could not upload "${entry.file.name}":`, result.reason);
+      failAll([entry], result.reason);
+      incomplete.push({ storagePath: upload.storagePath, storageProvider: "r2" });
+    });
+    void removeIncompleteCanvasMedia(projectId, incomplete);
+    if (transferred.length === 0) return { uploaded: [], failures };
+
+    const { data: rows, error: insertError } = await createBrowserSupabaseClient()
+      .from("project_canvas_images")
+      .insert(
+        transferred.map(({ entry, upload }) => ({
+          project_id: projectId,
+          storage_path: upload.storagePath,
+          storage_provider: "r2",
+          source_url: entry.sourceUrl,
+          file_name: entry.file.name,
+          mime_type: entry.file.type,
+          file_size: entry.file.size,
+          x: entry.position.x,
+          y: entry.position.y,
+        })),
+      )
+      .select(CANVAS_IMAGE_COLUMNS)
+      .returns<CanvasImageRow[]>();
+
+    if (insertError || !rows) {
+      console.error("Could not save uploaded images:", insertError);
+      void removeIncompleteCanvasMedia(
+        projectId,
+        transferred.map(({ upload }) => ({
+          storagePath: upload.storagePath,
+          storageProvider: "r2" as const,
+        })),
+      );
+      failAll(
+        transferred.map(({ entry }) => entry),
+        insertError ?? new Error("Could not save the images to this project."),
+      );
+      return { uploaded: [], failures };
+    }
+
+    const rowsByPath = new Map(rows.map((row) => [row.storage_path, row]));
+    const uploaded = transferred.flatMap(({ entry, upload }) => {
+      const row = rowsByPath.get(upload.storagePath);
+      return row
+        ? [{ image: toCanvasImage(row, upload.signedUrl), file: entry.file }]
+        : [];
+    });
+    return { uploaded, failures };
   }
 
   async function importCanvasImageFromUrl(
@@ -2371,44 +3048,50 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
       const before = getCanvasSnapshot();
       const failures: string[] = [];
-      let lastImportedId: string | null = null;
-      let importedCount = 0;
       const basePosition = dropPosition ??
         getCanvasCenterPosition() ?? { x: 0, y: 0 };
 
-      for (const [index, item] of mediaItems.entries()) {
-        try {
-          const mediaUrl = parseCanvasHttpsUrl(item.url);
-          const file = await downloadCanvasImage(
-            mediaUrl,
+      const downloads = await settleWithConcurrency(
+        mediaItems,
+        CANVAS_MEDIA_PARALLEL_TRANSFERS,
+        (item) =>
+          downloadCanvasImage(
+            parseCanvasHttpsUrl(item.url),
             projectId,
             item.fileName,
-          );
-          const position = snapCanvasPosition(
-            basePosition.x + index * 32,
-            basePosition.y + index * 32,
-          );
-          const importedImage = await uploadCanvasImage(
-            file,
-            projectId,
-            position,
-            url.href,
-          );
-          setCanvasImages((images) => [
-            ...images,
-            { ...importedImage, sourceFile: file },
-          ]);
-          lastImportedId = importedImage.id;
-          importedCount += 1;
-        } catch (error) {
-          console.error("Could not import resolved media item:", error);
-          failures.push(getCanvasImageErrorMessage(error));
+          ),
+      );
+      const files = downloads.flatMap((result, index) => {
+        if (result.status === "rejected") {
+          console.error("Could not import resolved media item:", result.reason);
+          failures.push(getCanvasImageErrorMessage(result.reason));
+          return [];
         }
-      }
+        return [
+          {
+            file: result.value,
+            sourceUrl: url.href,
+            position: snapCanvasPosition(
+              basePosition.x + index * 32,
+              basePosition.y + index * 32,
+            ),
+          },
+        ];
+      });
+      const { uploaded, failures: uploadFailures } =
+        files.length > 0
+          ? await uploadCanvasFiles(projectId, files)
+          : { uploaded: [], failures: [] };
+      failures.push(...uploadFailures);
+      const importedCount = uploaded.length;
 
-      if (lastImportedId) {
+      if (importedCount > 0) {
+        setCanvasImages((images) => [
+          ...images,
+          ...uploaded.map(({ image, file }) => ({ ...image, sourceFile: file })),
+        ]);
         recordCanvasHistory(before, getCanvasSnapshot());
-        setSelectedCanvasItem(`image:${lastImportedId}`);
+        setSelectedCanvasItem(`image:${uploaded[importedCount - 1].image.id}`);
       }
 
       if (failures.length > 0 && importedCount === 0) {
@@ -2444,33 +3127,40 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       getCanvasCenterPosition() ?? { x: 0, y: 0 };
 
     try {
-      for (const [index, file] of files.entries()) {
-        const offset = index * 32;
-        const position = snapCanvasPosition(
-          basePosition.x + offset,
-          basePosition.y + offset,
-        );
+      const before = getCanvasSnapshot();
+      const result = await uploadCanvasFiles(
+        projectId,
+        files.map((file, index) => ({
+          file,
+          sourceUrl: null,
+          position: snapCanvasPosition(
+            basePosition.x + index * 32,
+            basePosition.y + index * 32,
+          ),
+        })),
+      );
+      failures.push(...result.failures);
 
-        try {
-          const before = getCanvasSnapshot();
-          const uploadedImage = await uploadCanvasImage(
-            file,
-            projectId,
-            position,
-          );
-          setCanvasImages((images) => [...images, uploadedImage]);
-          const after = getCanvasSnapshot();
-          after.images = after.images.map((image) =>
-            image.id === uploadedImage.id
-              ? { ...image, sourceFile: file }
-              : image,
-          );
-          recordCanvasHistory(before, after);
-        } catch (error) {
-          console.error(`Could not upload image "${file.name}":`, error);
-          failures.push(`${file.name}: ${getCanvasImageErrorMessage(error)}`);
-        }
+      if (result.uploaded.length > 0) {
+        setCanvasImages((images) => [
+          ...images,
+          ...result.uploaded.map(({ image }) => image),
+        ]);
+        // One undo step removes the whole batch; it keeps the files for redo.
+        const sourceFiles = new Map(
+          result.uploaded.map(({ image, file }) => [image.id, file]),
+        );
+        const after = getCanvasSnapshot();
+        after.images = after.images.map((image) =>
+          sourceFiles.has(image.id)
+            ? { ...image, sourceFile: sourceFiles.get(image.id) }
+            : image,
+        );
+        recordCanvasHistory(before, after);
       }
+    } catch (error) {
+      console.error("Could not upload images:", error);
+      failures.push(getCanvasImageErrorMessage(error));
     } finally {
       setIsUploadingImages(false);
     }
@@ -2660,6 +3350,37 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   function handleCanvasKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (applyingCanvasHistoryRef.current) return;
     const key = event.key.toLowerCase();
+    const target = event.target;
+    const isEditingText =
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+    if (isEditingText) return;
+
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      key === "k"
+    ) {
+      event.preventDefault();
+      runAutoArrangeCommand();
+      return;
+    }
+
+    if (
+      event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      (key === "f" || key === "b")
+    ) {
+      if (moveSelectedCanvasItem(key === "f" ? 1 : -1)) {
+        event.preventDefault();
+      }
+      return;
+    }
+
     if ((event.metaKey || event.ctrlKey) && (key === "z" || key === "y")) {
       event.preventDefault();
       if (event.shiftKey || key === "y") {
@@ -2803,10 +3524,23 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   useLayoutEffect(() => {
     const canvasWorld = canvasWorldRef.current;
     canvasZoomRef.current = canvasZoom;
+    updateCanvasRulerTransform(
+      canvasPanRef.current.x,
+      canvasPanRef.current.y,
+      canvasZoom,
+    );
     if (!canvasWorld) return;
 
     canvasWorld.style.transform = `translate3d(${canvasPanRef.current.x}px, ${canvasPanRef.current.y}px, 0) scale(${canvasZoom})`;
   }, [canvasZoom]);
+
+  useEffect(() => {
+    updateCanvasRulerTransform(
+      canvasPanRef.current.x,
+      canvasPanRef.current.y,
+      canvasZoomRef.current,
+    );
+  }, [projectId]);
 
   useEffect(() => {
     if (!isProjectId(projectId)) {
@@ -2814,23 +3548,55 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       return;
     }
 
+    const canvasProjectId = projectId;
     let active = true;
+    canvasStateLoadedRef.current = false;
+    canvasCanSaveRef.current = false;
     async function loadCanvasState() {
+      let canSave = false;
       try {
-        const { data: savedState, error } = await createBrowserSupabaseClient()
-          .from("project_canvas_states")
-          .select(
-            "shapes, pan_x, pan_y, zoom, grid_visible, grid_opacity, snap_to_grid",
-          )
-          .eq("project_id", projectId)
-          .maybeSingle()
-          .returns<CanvasStateRow>();
+        const client = createBrowserSupabaseClient();
+        const [{ data: session }, { data: project, error }] = await Promise.all(
+          [
+            client.auth.getSession(),
+            client
+              .from("projects")
+              .select(
+                "user_id, project_canvas_states(shapes, item_order, pan_x, pan_y, zoom, grid_visible, grid_opacity, snap_to_grid, revision)",
+              )
+              .eq("id", canvasProjectId)
+              .maybeSingle()
+              .returns<{
+                user_id: string;
+                project_canvas_states: CanvasStateRow | null;
+              }>(),
+          ],
+        );
 
         if (error) throw error;
-        if (!active || !savedState) return;
+        if (!active) return;
+
+        const savedState = project?.project_canvas_states ?? null;
+        canvasStateProjectRef.current = canvasProjectId;
+        canvasStateRevisionRef.current = savedState?.revision ?? 0;
+        canvasStateSavedChangeRef.current = canvasStateChangeRef.current;
+        canSave = Boolean(
+          project && project.user_id === session.session?.user.id,
+        );
+        if (!savedState) return;
 
         const state: CanvasState = {
           shapes: savedState.shapes,
+          itemOrder: normalizeCanvasItemOrder(
+            Array.isArray(savedState.item_order)
+              ? savedState.item_order.filter(
+                  (key): key is string => typeof key === "string",
+                )
+              : [],
+            savedState.shapes,
+            canvasImagesRef.current,
+            !canvasImagesLoadedRef.current,
+          ),
           panX: savedState.pan_x,
           panY: savedState.pan_y,
           zoom: savedState.zoom,
@@ -2839,6 +3605,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           snapToGrid: savedState.snap_to_grid,
         };
         canvasStateRef.current = state;
+        canvasItemOrderRef.current = state.itemOrder;
+        setCanvasItemOrderState(state.itemOrder);
         canvasShapeIdRef.current = state.shapes.reduce(
           (nextId, shape) => Math.max(nextId, shape.id + 1),
           0,
@@ -2853,7 +3621,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         console.error("Could not load project canvas state:", error);
         if (active) setCanvasError(getCanvasStateErrorMessage(error));
       } finally {
-        if (active) canvasStateLoadedRef.current = true;
+        if (active) {
+          canvasStateLoadedRef.current = true;
+          canvasCanSaveRef.current = canSave;
+          if (canSave) sweepOrphanedCanvasMedia(canvasProjectId);
+        }
       }
     }
 
@@ -2861,44 +3633,62 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return () => {
       active = false;
     };
-  }, [projectId, setCanvasPan, updateCanvasZoom]);
+  }, [projectId, canvasReloadKey, setCanvasPan, updateCanvasZoom]);
 
   useEffect(() => {
     if (!isProjectId(projectId)) return;
     const canvasProjectId = projectId;
 
+    canvasImagesLoadedRef.current = false;
     let active = true;
     async function loadCanvasImages() {
       try {
         const client = createBrowserSupabaseClient();
         const { data: images, error } = await client
           .from("project_canvas_images")
-          .select(
-            "id, storage_path, storage_provider, source_url, file_name, mime_type, file_size, x, y, created_at",
-          )
+          .select(CANVAS_IMAGE_COLUMNS)
           .eq("project_id", projectId)
           .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
           .returns<CanvasImageRow[]>();
 
         let canvasImages = images;
         if (isMissingCanvasImageSourceColumn(error)) {
+          const missingSource = isMissingCanvasImageSourceColumn(error);
+          const legacyColumns = [
+            "id",
+            "storage_path",
+            "storage_provider",
+            missingSource ? null : "source_url",
+            "file_name",
+            "mime_type",
+            "file_size",
+            "x",
+            "y",
+            "created_at",
+          ]
+            .filter(Boolean)
+            .join(", ");
           const { data: legacyImages, error: legacyError } = await client
             .from("project_canvas_images")
-            .select(
-              "id, storage_path, storage_provider, file_name, mime_type, file_size, x, y, created_at",
-            )
+            .select(legacyColumns)
             .eq("project_id", projectId)
             .order("created_at", { ascending: true })
+            .order("id", { ascending: true })
             .returns<CanvasImageRow[]>();
           if (legacyError) throw legacyError;
           if (!legacyImages) {
             throw new Error("Could not retrieve project inspiration images.");
           }
-          canvasImages = legacyImages;
+          canvasImages = legacyImages.map((image) => ({
+            ...image,
+            source_url: image.source_url ?? null,
+          }));
           if (active) {
-            setCanvasError(
-              `Existing uploads are shown, but link imports require running ${CANVAS_IMAGE_SOURCES_MIGRATION} in Supabase.`,
+            const missingMigrations = [missingSource && CANVAS_IMAGE_SOURCES_MIGRATION].filter(
+              Boolean,
             );
+            setCanvasError(`Existing images are shown, but apply ${missingMigrations.join(" and ")} in Supabase to enable all canvas features.`);
           }
         } else if (error) {
           throw error;
@@ -2907,61 +3697,75 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           throw new Error("Could not retrieve project inspiration images.");
         }
 
-        const r2StoragePaths: string[] = [];
-        for (const image of canvasImages) {
-          if (image.storage_provider === "r2" && image.storage_path) {
-            r2StoragePaths.push(image.storage_path);
+        // Sign every stored file with one request per provider. A failure only
+        // leaves those images without a preview instead of failing the canvas.
+        const storedPaths = (provider: CanvasImageRow["storage_provider"]) =>
+          canvasImages.flatMap((image) =>
+            image.storage_provider === provider && image.storage_path
+              ? [image.storage_path]
+              : [],
+          );
+        const r2StoragePaths = storedPaths("r2");
+        const supabaseStoragePaths = storedPaths("supabase");
+        const signingErrors: unknown[] = [];
+        const [r2SignedUrls, supabaseSignedUrls] = await Promise.all([
+          r2StoragePaths.length > 0
+            ? getCanvasMediaReadUrls(canvasProjectId, r2StoragePaths).catch(
+                (signingError: unknown) => {
+                  signingErrors.push(signingError);
+                  return new Map<string, string>();
+                },
+              )
+            : new Map<string, string>(),
+          supabaseStoragePaths.length > 0
+            ? client.storage
+                .from(CANVAS_IMAGE_BUCKET)
+                .createSignedUrls(supabaseStoragePaths, CANVAS_IMAGE_URL_TTL)
+                .then(({ data, error: signingError }) => {
+                  if (signingError) throw signingError;
+                  return new Map(
+                    (data ?? []).flatMap((entry) =>
+                      entry.path && entry.signedUrl && !entry.error
+                        ? [[entry.path, entry.signedUrl] as const]
+                        : [],
+                    ),
+                  );
+                })
+                .catch((signingError: unknown) => {
+                  signingErrors.push(signingError);
+                  return new Map<string, string>();
+                })
+            : new Map<string, string>(),
+        ]);
+        const hydratedImages = canvasImages.map((image) =>
+          toCanvasImage(
+            image,
+            (image.storage_path
+              ? (image.storage_provider === "r2"
+                  ? r2SignedUrls
+                  : supabaseSignedUrls
+                ).get(image.storage_path)
+              : image.source_url) ?? "",
+          ),
+        );
+        const unavailableCount = hydratedImages.filter(
+          (image) => !image.signedUrl,
+        ).length;
+
+        if (active) {
+          canvasImagesLoadedRef.current = true;
+          setCanvasImages(hydratedImages);
+          if (unavailableCount > 0) {
+            console.error("Could not prepare some image previews:", signingErrors);
+            setCanvasError(
+              `${unavailableCount} of ${hydratedImages.length} images could not be loaded.${
+                signingErrors[0]
+                  ? ` ${getCanvasImageErrorMessage(signingErrors[0])}`
+                  : ""
+              }`,
+            );
           }
         }
-        const r2SignedUrls =
-          r2StoragePaths.length > 0
-            ? await getCanvasMediaReadUrls(canvasProjectId, r2StoragePaths)
-            : new Map<string, string>();
-        const bucket = client.storage.from(CANVAS_IMAGE_BUCKET);
-        const hydratedImages = await Promise.all(
-          canvasImages.map(async (image) => {
-            let signedUrl = image.source_url ?? null;
-            if (image.storage_path) {
-              if (image.storage_provider === "r2") {
-                signedUrl = r2SignedUrls.get(image.storage_path) ?? null;
-                if (!signedUrl) {
-                  throw new Error("Could not prepare the image preview.");
-                }
-              } else {
-                const { data, error: signedUrlError } =
-                  await bucket.createSignedUrl(
-                    image.storage_path,
-                    CANVAS_IMAGE_URL_TTL,
-                  );
-                if (signedUrlError) throw signedUrlError;
-                if (!data)
-                  throw new Error("Could not prepare the image preview.");
-                signedUrl = data.signedUrl;
-              }
-            }
-            if (!signedUrl) {
-              throw new Error(
-                "An inspiration image has no source or stored file.",
-              );
-            }
-
-            return {
-              id: image.id,
-              storageProvider: image.storage_provider,
-              storagePath: image.storage_path,
-              sourceUrl: image.source_url,
-              fileName: image.file_name,
-              fileSize: image.file_size,
-              mimeType: image.mime_type,
-              createdAt: image.created_at,
-              x: image.x,
-              y: image.y,
-              signedUrl,
-            };
-          }),
-        );
-
-        if (active) setCanvasImages(hydratedImages);
       } catch (error) {
         const { code, message } = getCanvasErrorDetails(error);
         console.error("Could not load inspiration images:", { code, message });
@@ -2975,7 +3779,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return () => {
       active = false;
     };
-  }, [projectId]);
+  }, [projectId, canvasReloadKey, setCanvasImages]);
 
   useEffect(() => {
     const canvasWorld = canvasWorldRef.current;
@@ -2989,6 +3793,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return () => observer.disconnect();
   }, []);
 
+  const canvasItemZIndex = new Map<string, number>();
+  canvasItemOrder.forEach((itemKey, index) => {
+    canvasItemZIndex.set(itemKey, index + 1);
+  });
+  const selectedCanvasItemOrderIndex = selectedCanvasItem
+    ? canvasItemOrder.indexOf(selectedCanvasItem)
+    : -1;
   return (
     <main className="fixed inset-0 h-dvh w-screen overflow-hidden overscroll-none bg-zinc-50 font-sans dark:bg-black">
       <div
@@ -3051,6 +3862,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             const positionStyle = {
               left: `calc(50% + ${x}px)`,
               top: `calc(50% + ${y}px)`,
+              zIndex: canvasItemZIndex.get(`shape:${id}`) ?? 0,
             };
 
             if (shape.kind === "Link") {
@@ -3098,7 +3910,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                     aria-label={`Open ${hostname} in a new tab`}
                     title={hostname}
                     onClick={(event) => event.stopPropagation()}
-                    className=" text-xs overflow-hidden line-clamp-1 break-words font-semibold leading-tight text-black/50"
+                    className="text-xs overflow-hidden line-clamp-1 break-words font-semibold leading-tight text-black/50"
                   >
                     {shape.url}
                   </a>
@@ -3164,6 +3976,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               style={{
                 left: `calc(50% + ${image.x}px)`,
                 top: `calc(50% + ${image.y}px)`,
+                zIndex: canvasItemZIndex.get(`image:${image.id}`) ?? 0,
               }}
               title="Right-click to view image details"
               onContextMenu={(event) => {
@@ -3172,7 +3985,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                 setImageDetails(image);
               }}
             >
-              {image.mimeType && isCanvasVideoType(image.mimeType) ? (
+              {!image.signedUrl ? (
+                <div className="flex h-32 w-48 items-center justify-center bg-zinc-200/80 px-3 text-center text-xs font-semibold text-black/50 dark:bg-zinc-800/80 dark:text-white/50">
+                  Preview unavailable
+                </div>
+              ) : image.mimeType && isCanvasVideoType(image.mimeType) ? (
                 <div className="relative h-fit w-fit">
                   <video
                     src={image.signedUrl}
@@ -3184,6 +4001,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                     muted
                     autoPlay={canvasVideoAutoplay}
                     preload="metadata"
+                    onMouseEnter={handleCanvasVideoMouseEnter}
+                    onMouseLeave={handleCanvasVideoMouseLeave}
                     onPlay={() => updateCanvasVideoPlayingState(image.id, true)}
                     onPause={() =>
                       updateCanvasVideoPlayingState(image.id, false)
@@ -3241,6 +4060,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             className="pointer-events-none absolute inset-1 z-30 rounded-2xl border-2 border-dashed border-sky-500 bg-sky-500/5"
           />
         )}
+        <CanvasRulers
+          visible={canvasRulersVisible}
+          labelsVisible={canvasRulerLabelsVisible}
+        />
       </div>
 
       {(canvasError || isUploadingImages || isImportingLink) && (
@@ -3250,22 +4073,16 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               {canvasError}
             </p>
           ) : (
-            <div role="status" className="flex items-center gap-2">
+            <div role="status" className="flex items-center gap-1">
               <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                className="shrink-0 animate-spin"
                 xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                height="16px"
+                width="16px"
+                fill="#999"
+                className="animate-spin"
               >
-                <path
-                  d="M12 2V6M12 18V22M6 12H2M22 12H18M19.0784 19.0784L16.25 16.25M19.0784 4.99994L16.25 7.82837M4.92157 19.0784L7.75 16.25M4.92157 4.99994L7.75 7.82837"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinecap="round"
-                />
+                <path d="M8.13,21.21Q6.3,20.43 4.94,19.06Q3.58,17.7 2.79,15.88T2,11.99T2.79,8.11T4.94,4.94T8.13,2.79T12,2q0.43,0 0.71,0.29T13,3q0,0.42-0.29,0.71T12,4Q8.68,4 6.34,6.34T4,12t2.34,5.66T12,20t5.66-2.34T20,12q0-0.43 0.29-0.71T21,11q0.43,0 0.71,0.29T22,12q0,2.05-0.79,3.88t-2.15,3.19t-3.17,2.15T12.01,22T8.13,21.21Z" />
               </svg>
               <span>
                 {isImportingLink ? "Importing media..." : "Uploading images..."}
@@ -3309,27 +4126,19 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           searchOpen
             ? "h-[70dvh] w-68 scale-100 items-start justify-start"
             : menuOpen
-              ? "h-70 w-68 scale-100 items-start justify-start"
+              ? "h-100 w-68 scale-100 items-start justify-start"
               : "h-10 w-19 scale-95 items-center justify-center"
         }`}
       >
         {menuOpen && (
           <div className="flex h-full w-full flex-col gap-2 p-1">
             <div className=" flex-col gap-1   w-full flex justify-end text-sm font-medium">
-              <form action={signOut} className="hidden">
-                <button
-                  type="submit"
-                  className="rounded-md px-2 py-2 text-xs text-left font-semiboldtext-white/70 transition bg-white/10 w-full hover:text-white"
-                >
-                  Sign out
-                </button>
-              </form>
               <div>
                 <p className="mb-2 px-2 text-xs font-semibold leading-tight text-white/70">
                   Canvas Settings
                 </p>
 
-                <div className="flex min-h-10 flex-col gap-1 rounded-xl bg-white/10 p-2">
+                <div className="flex min-h-10 flex-col gap-1 rounded-xl bg-white/5 p-2">
                   <button
                     type="button"
                     aria-pressed={canvasGridVisible}
@@ -3363,8 +4172,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                       </button>
                     ))}
                   </div>
-                </div>
-                <div className="flex mt-2 min-h-10 flex-col gap-1 rounded-xl bg-white/10 p-2">
                   <button
                     type="button"
                     aria-pressed={snapToGrid}
@@ -3381,7 +4188,49 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                     </span>
                   </button>
                 </div>
-                <div className="flex mt-2 min-h-10 flex-col gap-1 rounded-xl bg-white/10 p-2">
+                <p className="mt-2 px-2 text-xs font-semibold leading-tight text-white/70">
+                  Ruler
+                </p>
+                <div className="flex mt-2 min-h-10 flex-col gap-1 rounded-xl bg-white/5 p-2">
+                  <button
+                    type="button"
+                    aria-pressed={canvasRulersVisible}
+                    onClick={() =>
+                      updateCanvasRulersVisible(!canvasRulersVisible)
+                    }
+                    className={`w-full rounded-md px-2 py-2 text-left text-xs font-semibold transition ${
+                      canvasRulersVisible
+                        ? "bg-white/20 text-white"
+                        : "bg-white/10 text-white/70 hover:text-white"
+                    }`}
+                  >
+                    <span className="flex items-center justify-between">
+                      <span>Canvas rulers</span>
+                      <span>{canvasRulersVisible ? "On" : "Off"}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={canvasRulerLabelsVisible}
+                    onClick={() =>
+                      updateCanvasRulerLabelsVisible(!canvasRulerLabelsVisible)
+                    }
+                    className={`w-full rounded-md px-2 py-2 text-left text-xs font-semibold transition ${
+                      canvasRulerLabelsVisible
+                        ? "bg-white/20 text-white"
+                        : "bg-white/10 text-white/70 hover:text-white"
+                    }`}
+                  >
+                    <span className="flex items-center justify-between">
+                      <span>Ruler labels</span>
+                      <span>{canvasRulerLabelsVisible ? "On" : "Off"}</span>
+                    </span>
+                  </button>
+                </div>
+                <p className="mt-2 px-2 text-xs font-semibold leading-tight text-white/70">
+                  Videos
+                </p>
+                <div className="flex mt-2 min-h-10 flex-col gap-1 rounded-xl bg-white/5 p-2">
                   <button
                     type="button"
                     aria-pressed={canvasVideoAutoplay}
@@ -3465,7 +4314,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         }`}
         style={
           commandMenuOpen
-            ? { height: `min(${commandRows * 44 + 40}px, 50dvh)` }
+            ? { height: `min(${commands.length * 40 + 40}px, 35dvh)` }
             : undefined
         }
       >
@@ -3589,7 +4438,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             aria-label={shapePickerOpen ? "Choose a shape" : "Commands"}
             className={
               commandMenuOpen
-                ? "grid w-80 min-h-0 max-h-[calc(50dvh-2.75rem)] grid-cols-4 gap-1 overflow-y-auto overscroll-contain touch-pan-y"
+                ? "grid w-full min-h-0 max-h-[calc(30dvh)] grid-cols-1 gap-1 overflow-y-auto overscroll-contain touch-pan-y"
                 : "flex items-center justify-center gap-1"
             }
           >
@@ -3618,23 +4467,61 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                     )}
                   </button>
                 ))
-              : commands.map(({ label, shortcut }) => (
-                  <button
-                    key={label}
-                    type="button"
-                    role="menuitem"
-                    disabled={label === "Delete" && !selectedCanvasItem}
-                    className="flex flex-col font-semibold capitalize items-center justify-center gap-0 whitespace-nowrap rounded-lg px-1 py-1 text-[11px] leading-4 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-                    onClick={() => {
-                      if (label !== "Delete") return;
-                      setCommandMenuOpen(false);
-                      deleteSelectedCanvasItem();
-                    }}
-                  >
-                    <span>{label}</span>
-                    <span className="text-white/50">{shortcut}</span>
-                  </button>
-                ))}
+              : commands.map(({ label, shortcut }) => {
+                  const disabled =
+                    (label === "Delete" && !selectedCanvasItem) ||
+                    (label === "Auto arrange" &&
+                      (canvasShapes.length + canvasImages.length < 2 ||
+                        isApplyingCanvasHistory ||
+                        isUploadingImages ||
+                        isImportingLink ||
+                        isSavingImageName ||
+                        isSavingCanvasImagePosition ||
+                        pendingCanvasImageDeletes > 0 ||
+                        deletingCanvasImageIdsRef.current.size > 0)) ||
+                    (label === "Bring forward" &&
+                      (selectedCanvasItemOrderIndex < 0 ||
+                        selectedCanvasItemOrderIndex >=
+                          canvasItemOrder.length - 1)) ||
+                    (label === "Send backward" &&
+                      selectedCanvasItemOrderIndex <= 0);
+
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      role="menuitem"
+                      disabled={disabled}
+                      className="flex h-8 w-full items-center justify-between gap-3 whitespace-nowrap rounded-lg px-3 text-[11px] font-semibold capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+                      onClick={() => {
+                        if (label === "Delete") {
+                          setCommandMenuOpen(false);
+                          deleteSelectedCanvasItem();
+                          return;
+                        }
+                        if (label === "Auto arrange") {
+                          runAutoArrangeCommand();
+                          return;
+                        }
+                        if (
+                          label === "Bring forward" ||
+                          label === "Send backward"
+                        ) {
+                          setCommandMenuOpen(false);
+                          canvasRef.current?.focus({ preventScroll: true });
+                          moveSelectedCanvasItem(
+                            label === "Bring forward" ? 1 : -1,
+                          );
+                        }
+                      }}
+                    >
+                      <span className="font-mono uppercase">{label}</span>
+                      {shortcut && (
+                        <span className="text-white/50 ">{shortcut}</span>
+                      )}
+                    </button>
+                  );
+                })}
           </div>
         )}
       </div>
@@ -3860,16 +4747,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               <form onSubmit={handleCanvasLinkSubmit}>
                 <h2
                   id="canvas-link-import-title"
-                  className="my-2 px-2 text-xs font-semibold leading-tight"
+                  className="mb-2 px-2 text-xs font-semibold leading-tight"
                 >
                   Add a link card or media
                 </h2>
-                <label
-                  htmlFor="canvas-link-import-url"
-                  className="px-2 text-xs font-semibold"
-                >
-                  Page or media URL
-                </label>
+
                 <input
                   autoFocus
                   id="canvas-link-import-url"
@@ -3885,7 +4767,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   }}
                   className="mt-1 h-8 w-full rounded-md bg-black/10 px-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-black/15 disabled:opacity-50"
                 />
-                <p className="px-2 pt-2 text-[10px] text-black/50">
+                <p className=" pt-2 font-semibold text-[10px]  text-black/50">
                   Paste Pinterest, Instagram, Behance, X, and other supported
                   pages to import the largest media. For Dribbble, Unsplash,
                   ArtStation, and Are.na, drag the picture itself onto the

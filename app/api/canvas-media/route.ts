@@ -9,11 +9,18 @@ import {
   createR2ReadUrl,
   createR2UploadUrl,
   deleteR2Object,
+  getR2ObjectLastModified,
+  listR2Objects,
   R2ConfigurationError,
 } from "@/lib/cloudflare/r2";
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const MAX_READ_URLS = 250;
+const MAX_UPLOADS = 50;
+const MAX_DELETES = 100;
+const MAX_SWEEP_OBJECTS = 2000;
+// Files younger than this may belong to an upload that has not saved its row yet.
+const ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -68,11 +75,9 @@ export async function POST(request: Request) {
   const projectId = body.projectId;
 
   const client = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await client.auth.getUser();
-  if (authError || !user) {
+  const { data: auth, error: authError } = await client.auth.getClaims();
+  const userId = auth?.claims.sub;
+  if (authError || !userId) {
     return errorResponse("Sign in before managing project media.", 401);
   }
 
@@ -82,7 +87,7 @@ export async function POST(request: Request) {
     .from("projects")
     .select("id, user_id")
     .eq("id", projectId);
-  if (ownerOnly) projectQuery = projectQuery.eq("user_id", user.id);
+  if (ownerOnly) projectQuery = projectQuery.eq("user_id", userId);
 
   const { data: project, error: projectError } =
     await projectQuery.maybeSingle();
@@ -102,28 +107,46 @@ export async function POST(request: Request) {
   try {
     if (action === "upload") {
       if (
-        !isCanvasMediaMimeType(body.mimeType) ||
-        typeof body.fileSize !== "number" ||
-        !Number.isInteger(body.fileSize) ||
-        body.fileSize < 1 ||
-        body.fileSize > getCanvasMediaMaxSize(body.mimeType)
+        !Array.isArray(body.files) ||
+        body.files.length === 0 ||
+        body.files.length > MAX_UPLOADS
       ) {
-        return errorResponse("The media type or file size is not supported.", 400);
+        return errorResponse("The media upload request is invalid.", 400);
       }
 
-      const objectKey =
-        body.storagePath === undefined
-          ? `${projectId}/${randomUUID()}.${CANVAS_IMAGE_EXTENSIONS[body.mimeType]}`
-          : body.storagePath;
-      if (!isObjectKeyForProject(projectId, objectKey)) {
-        return errorResponse("The media storage key is invalid.", 400);
+      const files: { objectKey: string; mimeType: keyof typeof CANVAS_IMAGE_EXTENSIONS; fileSize: number }[] = [];
+      for (const file of body.files) {
+        if (
+          !isRecord(file) ||
+          !isCanvasMediaMimeType(file.mimeType) ||
+          typeof file.fileSize !== "number" ||
+          !Number.isInteger(file.fileSize) ||
+          file.fileSize < 1 ||
+          file.fileSize > getCanvasMediaMaxSize(file.mimeType)
+        ) {
+          return errorResponse("The media type or file size is not supported.", 400);
+        }
+
+        const objectKey =
+          file.storagePath === undefined
+            ? `${projectId}/${randomUUID()}.${CANVAS_IMAGE_EXTENSIONS[file.mimeType]}`
+            : file.storagePath;
+        if (!isObjectKeyForProject(projectId, objectKey)) {
+          return errorResponse("The media storage key is invalid.", 400);
+        }
+        files.push({ objectKey, mimeType: file.mimeType, fileSize: file.fileSize });
       }
 
-      const [uploadUrl, signedUrl] = await Promise.all([
-        createR2UploadUrl(objectKey, body.mimeType, body.fileSize),
-        createR2ReadUrl(objectKey),
-      ]);
-      return Response.json({ storagePath: objectKey, uploadUrl, signedUrl });
+      const uploads = await Promise.all(
+        files.map(async ({ objectKey, mimeType, fileSize }) => {
+          const [uploadUrl, signedUrl] = await Promise.all([
+            createR2UploadUrl(objectKey, mimeType, fileSize),
+            createR2ReadUrl(objectKey),
+          ]);
+          return { storagePath: objectKey, uploadUrl, signedUrl };
+        }),
+      );
+      return Response.json({ uploads });
     }
 
     if (action === "read") {
@@ -151,12 +174,53 @@ export async function POST(request: Request) {
     }
 
     if (action === "delete") {
-      if (!isObjectKeyForProject(projectId, body.storagePath)) {
-        return errorResponse("The media storage key is invalid.", 400);
+      if (
+        !Array.isArray(body.storagePaths) ||
+        body.storagePaths.length === 0 ||
+        body.storagePaths.length > MAX_DELETES ||
+        !body.storagePaths.every((path) => isObjectKeyForProject(projectId, path))
+      ) {
+        return errorResponse("The media storage keys are invalid.", 400);
       }
 
-      await deleteR2Object(body.storagePath);
-      return Response.json({ deleted: true });
+      await Promise.all(
+        body.storagePaths.map((storagePath) => deleteR2Object(storagePath)),
+      );
+      return Response.json({ deleted: body.storagePaths.length });
+    }
+
+    if (action === "sweep") {
+      const cutoff = Date.now() - ORPHAN_MIN_AGE_MS;
+      const candidates = (
+        await listR2Objects(`${projectId}/`, MAX_SWEEP_OBJECTS)
+      )
+        .filter(
+          (object) =>
+            object.lastModified.getTime() < cutoff &&
+            isObjectKeyForProject(projectId, object.key),
+        )
+        .map((object) => object.key);
+      if (candidates.length === 0) return Response.json({ deleted: 0 });
+
+      const { data: unreferenced, error: unreferencedError } = await client.rpc(
+        "find_unreferenced_canvas_media",
+        { target_project_id: projectId, candidate_paths: candidates },
+      );
+      if (unreferencedError || !Array.isArray(unreferenced)) {
+        console.error("Could not find orphaned canvas media:", unreferencedError);
+        return errorResponse("Could not check this project's stored media.", 500);
+      }
+
+      let deleted = 0;
+      for (const storagePath of unreferenced) {
+        if (!isObjectKeyForProject(projectId, storagePath)) continue;
+        // Re-check the age: an undo may have re-uploaded this file since the listing.
+        const lastModified = await getR2ObjectLastModified(storagePath);
+        if (!lastModified || lastModified.getTime() >= cutoff) continue;
+        await deleteR2Object(storagePath);
+        deleted += 1;
+      }
+      return Response.json({ deleted });
     }
 
     return errorResponse("Unsupported media operation.", 400);
