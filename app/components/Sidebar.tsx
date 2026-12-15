@@ -9,6 +9,7 @@ import { useAttachments } from "./sidebar/useAttachments";
 import { usePromptPlaceholder } from "./sidebar/usePromptPlaceholder";
 import type { ChangeDecision, ConversationMessage } from "./sidebar/types";
 import { X } from "lucide-react";
+import MoodboardDropZone from "./MoodboardDropZone";
 
 type SidebarProps = {
   isOpen: boolean;
@@ -138,8 +139,8 @@ export default function Sidebar({ isOpen, rulersVisible }: SidebarProps) {
                   className="rounded-full bg-black p-1 text-xs font-semibold text-white/80 transition-colors hover:bg-black/60 hover:text-white"
                 >
                   <X size={14} />
-              </button>
-              <div className="w-10"/>
+                </button>
+                <div className="w-10" />
               </div>
             </div>
           ) : (
@@ -175,8 +176,11 @@ export default function Sidebar({ isOpen, rulersVisible }: SidebarProps) {
 
         {/* Styles */}
         {activeTab === "styles" && (
-          <div className="flex flex-1 items-center justify-center px-3 py-2 text-center text-[10px] font-semibold">
+          <div className="flex flex-col flex-1 items-center justify-center px-3 py-2 text-center text-[10px] font-semibold">
             Style controls go here.
+           
+       
+            
           </div>
         )}
 
