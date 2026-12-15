@@ -82,7 +82,7 @@ export async function POST(request: Request) {
   }
 
   const action = body.action;
-  const ownerOnly = action !== "read";
+  const ownerOnly = action !== "read" && action !== "download";
   let projectQuery = client
     .from("projects")
     .select("id, user_id")
@@ -105,6 +105,75 @@ export async function POST(request: Request) {
   }
 
   try {
+    if (action === "download") {
+      if (typeof body.storagePath !== "string" || body.storagePath.length > 160) {
+        return errorResponse("The media storage key is invalid.", 400);
+      }
+
+      const { data: media, error: mediaError } = await client
+        .from("project_canvas_images")
+        .select("storage_provider, mime_type, file_size")
+        .eq("project_id", projectId)
+        .eq("storage_path", body.storagePath)
+        .maybeSingle();
+      if (mediaError) {
+        console.error("Could not verify canvas media:", mediaError);
+        return errorResponse("Could not verify the stored media.", 500);
+      }
+      if (!media || !isCanvasMediaMimeType(media.mime_type)) {
+        return errorResponse("The stored media could not be found.", 404);
+      }
+
+      const maxSize = getCanvasMediaMaxSize(media.mime_type);
+      if (typeof media.file_size === "number" && media.file_size > maxSize) {
+        return errorResponse("The stored media exceeds its allowed size.", 413);
+      }
+
+      if (media.storage_provider === "r2") {
+        if (!isObjectKeyForProject(projectId, body.storagePath)) {
+          return errorResponse("The media storage key is invalid.", 400);
+        }
+
+        const signedUrl = await createR2ReadUrl(body.storagePath);
+        const response = await fetch(signedUrl);
+        const contentLength = Number(response.headers.get("content-length"));
+        if (!response.ok || !response.body) {
+          return errorResponse("Could not read the stored media.", 502);
+        }
+        if (Number.isFinite(contentLength) && contentLength > maxSize) {
+          await response.body.cancel();
+          return errorResponse("The stored media exceeds its allowed size.", 413);
+        }
+        return new Response(response.body, {
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Content-Type": media.mime_type,
+          },
+        });
+      }
+
+      if (media.storage_provider === "supabase") {
+        const { data, error: downloadError } = await client.storage
+          .from("project-inspiration")
+          .download(body.storagePath);
+        if (downloadError) {
+          console.error("Could not download stored canvas media:", downloadError);
+          return errorResponse("Could not read the stored media.", 502);
+        }
+        if (data.size > maxSize) {
+          return errorResponse("The stored media exceeds its allowed size.", 413);
+        }
+        return new Response(data.stream(), {
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Content-Type": media.mime_type,
+          },
+        });
+      }
+
+      return errorResponse("The stored media provider is unsupported.", 400);
+    }
+
     if (action === "upload") {
       if (
         !Array.isArray(body.files) ||

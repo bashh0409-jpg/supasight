@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -17,14 +18,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
-  Delete,
   Crosshair,
   LocateFixed,
   RotateCcw,
   RotateCcwSquare,
   RotateCwSquare,
   Scan,
-  Search,
   ZoomIn,
   ZoomOut,
   Globe,
@@ -47,15 +46,20 @@ import {
   SiYoutube,
 } from "react-icons/si";
 import { AiFillDribbbleCircle } from "react-icons/ai";
+import { createPortal } from "react-dom";
 
 import { layoutCanvasItemsMasonry } from "../canvas/masonry";
 import {
   CanvasRulers,
   updateCanvasRulerTransform,
 } from "../canvas/rulers";
-import CanvasTabGuard, {
-  type CanvasTabStatus,
-} from "../canvas/CanvasTabGuard";
+import {
+  areCanvasImagesVisuallySimilar,
+  fingerprintCanvasMedia,
+  normalizeCanvasSourceUrl,
+  type CanvasMediaFingerprint,
+} from "../canvas/duplicate-detection";
+import CanvasTabWarning from "../canvas/CanvasTabWarning";
 import {
   detectMediaPlatform,
   isDirectMediaUrl,
@@ -370,6 +374,16 @@ type CanvasImage = {
   sourceFile?: File;
 };
 
+type CanvasSearchResult = {
+  key: string;
+  itemId: string;
+  itemType: "image" | "shape";
+  category: "Image" | "Video" | "Link" | "Shape";
+  title: string;
+  detail: string;
+  searchableText: string;
+};
+
 type CanvasSnapshot = {
   shapes: CanvasShape[];
   images: CanvasImage[];
@@ -492,6 +506,13 @@ function toCanvasImageRow(image: CanvasImage) {
 function getCanvasImageLastModified(createdAt: string) {
   const timestamp = Date.parse(createdAt);
   return Number.isFinite(timestamp) ? timestamp : Date.now();
+}
+
+function normalizeCanvasSearchText(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
 
 type CanvasDrag = {
@@ -639,6 +660,28 @@ function getCanvasImageFileName(url: URL) {
 
   fileName = fileName.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   return fileName ? fileName.slice(0, 255) : "Imported image";
+}
+
+function getCanvasDuplicateWarning(
+  duplicateCount: number,
+  incompleteCheckCount: number,
+) {
+  const warnings: string[] = [];
+  if (duplicateCount > 0) {
+    warnings.push(
+      `Found ${duplicateCount} possible duplicate ${
+        duplicateCount === 1 ? "item" : "items"
+      }; they were imported anyway.`,
+    );
+  }
+  if (incompleteCheckCount > 0) {
+    warnings.push(
+      `Could not check ${incompleteCheckCount} ${
+        incompleteCheckCount === 1 ? "item" : "items"
+      } for duplicates.`,
+    );
+  }
+  return warnings.length > 0 ? warnings.join(" ") : null;
 }
 
 async function downloadCanvasImage(
@@ -1381,6 +1424,9 @@ const buttonClass2 =
 const buttonControls =
   "flex items-center  cursor-pointer rounded-lg bg-[#555] p-1 w-8 h-8 justify-center hover:bg-white/30";
 const commands = [
+  { label: "Auto arrange", shortcut: "⌘ - Shift - K" },
+  { label: "forward", shortcut: "Shift + F" },
+  { label: "backward", shortcut: "Shift + B" },
   { label: "Copy", shortcut: "⌘  C" },
   { label: "Paste", shortcut: "⌘  V" },
   { label: "Delete", shortcut: "⌫" },
@@ -1389,10 +1435,6 @@ const commands = [
   { label: "Square", shortcut: "s" },
   { label: "circle", shortcut: "o" },
   { label: "line", shortcut: "l" },
-  { label: "forward", shortcut: "Shift + F" },
-  { label: "backward", shortcut: "Shift + B" },
-
-  { label: "Auto arrange", shortcut: "⌘ - Shift - K" },
 ];
 
 function CanvasPage({ projectId }: { projectId: string | null }) {
@@ -1400,7 +1442,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const { showProjectTransition } = useProjectTransition();
   const { sidebarOpen, setSidebarOpen } = useSidebarPreference();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [shapePickerOpen, setShapePickerOpen] = useState(false);
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
@@ -1435,7 +1476,81 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [selectedCanvasItem, setSelectedCanvasItem] = useState<string | null>(
     null,
   );
+  const canvasSearchResults = useMemo(() => {
+    const terms = normalizeCanvasSearchText(searchQuery)
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (terms.length === 0) return [];
+
+    const results: CanvasSearchResult[] = canvasImages.map((image) => {
+      const category =
+        image.mimeType && isCanvasVideoType(image.mimeType) ? "Video" : "Image";
+      const detail = image.sourceUrl ?? image.mimeType ?? "Canvas media";
+
+      return {
+        key: `image:${image.id}`,
+        itemId: image.id,
+        itemType: "image",
+        category,
+        title: image.fileName || "Untitled media",
+        detail,
+        searchableText: `${image.fileName} ${image.sourceUrl ?? ""} ${image.mimeType ?? ""} ${category}`,
+      };
+    });
+
+    for (const shape of canvasShapes) {
+      if (shape.kind === "Link") {
+        const safeUrl = getSafeCanvasLinkUrl(shape.url);
+        const title = safeUrl
+          ? new URL(safeUrl).hostname
+          : "Invalid saved link";
+        results.push({
+          key: `shape:${shape.id}`,
+          itemId: String(shape.id),
+          itemType: "shape",
+          category: "Link",
+          title,
+          detail: shape.url,
+          searchableText: `${title} ${shape.url} link`,
+        });
+      } else {
+        results.push({
+          key: `shape:${shape.id}`,
+          itemId: String(shape.id),
+          itemType: "shape",
+          category: "Shape",
+          title: shape.kind,
+          detail: "Canvas shape",
+          searchableText: `${shape.kind} canvas shape`,
+        });
+      }
+    }
+
+    const orderIndex = new Map(
+      canvasItemOrder.map((key, index) => [key, index] as const),
+    );
+
+    return results
+      .filter((result) => {
+        const searchableText = normalizeCanvasSearchText(
+          result.searchableText,
+        );
+        return terms.every((term) => searchableText.includes(term));
+      })
+      .sort(
+        (left, right) =>
+          (orderIndex.get(left.key) ?? Number.MAX_SAFE_INTEGER) -
+            (orderIndex.get(right.key) ?? Number.MAX_SAFE_INTEGER) ||
+          left.title.localeCompare(right.title),
+      );
+  }, [canvasImages, canvasItemOrder, canvasShapes, searchQuery]);
   const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [isCheckingCanvasDuplicates, setIsCheckingCanvasDuplicates] =
+    useState(false);
+  const [canvasDuplicateWarning, setCanvasDuplicateWarning] = useState<
+    string | null
+  >(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const canvasVideoAutoplay = useSyncExternalStore(
@@ -1475,6 +1590,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     () => new Set<string>(),
   );
   const menuRef = useRef<HTMLDivElement>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const zoomPanelRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -1510,6 +1626,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     null,
   );
   const canvasStateSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const canvasMediaFingerprintCacheRef = useRef(
+    new Map<string, Promise<CanvasMediaFingerprint>>(),
+  );
+  const canvasMessageDismissRef = useRef<HTMLButtonElement>(null);
   const canvasDragRef = useRef<CanvasDrag | null>(null);
   const deletingCanvasImageIdsRef = useRef(new Set<string>());
   const [isPanning, setIsPanning] = useState(false);
@@ -1518,9 +1638,24 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [canvasGridOpacity, setCanvasGridOpacity] = useState(50);
   const [snapToGrid, setSnapToGrid] = useState(false);
   const [canvasZoom, setCanvasZoom] = useState(1);
-  const [canvasTabStatus, setCanvasTabStatus] =
-    useState<CanvasTabStatus>("checking");
+  const [hasOtherCanvasTabOpen, setHasOtherCanvasTabOpen] = useState(false);
+  const [isCanvasTabWarningDismissed, setIsCanvasTabWarningDismissed] =
+    useState(false);
   const [hasCanvasContent, setHasCanvasContent] = useState(false);
+  const showCanvasTabWarning =
+    hasOtherCanvasTabOpen && !isCanvasTabWarningDismissed;
+  const handleCanvasTabDuplicateChange = useCallback(
+    (hasOtherTabOpen: boolean) => {
+      setHasOtherCanvasTabOpen(hasOtherTabOpen);
+      if (!hasOtherTabOpen) setIsCanvasTabWarningDismissed(false);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (showCanvasTabWarning) canvasMessageDismissRef.current?.focus();
+  }, [showCanvasTabWarning]);
+
   const [zoomCollapsedSize, setZoomCollapsedSize] = useState<{
     width: number;
     height: number;
@@ -1870,6 +2005,42 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     [scheduleCanvasStateSave, setCanvasTransformAnimation],
   );
 
+  const focusCanvasSearchResult = useCallback(
+    (resultKey: string) => {
+      const result = canvasSearchResults.find(({ key }) => key === resultKey);
+      if (!result) return;
+
+      const canvas = canvasRef.current;
+      const canvasWorld = canvasWorldRef.current;
+      if (!canvas || !canvasWorld) return;
+
+      const target = Array.from(canvasWorld.children).find((element) => {
+        if (!(element instanceof HTMLElement)) return false;
+        return result.itemType === "image"
+          ? element.dataset.canvasImageId === result.itemId
+          : element.dataset.canvasShapeId === result.itemId;
+      });
+      if (!(target instanceof HTMLElement)) return;
+
+      const canvasBounds = canvas.getBoundingClientRect();
+      const targetBounds = target.getBoundingClientRect();
+      setSelectedCanvasItem(result.key);
+      setCanvasPan(
+        canvasPanRef.current.x +
+          canvasBounds.left +
+          canvasBounds.width / 2 -
+          (targetBounds.left + targetBounds.width / 2),
+        canvasPanRef.current.y +
+          canvasBounds.top +
+          canvasBounds.height / 2 -
+          (targetBounds.top + targetBounds.height / 2),
+        true,
+      );
+      setMenuOpen(false);
+    },
+    [canvasSearchResults, setCanvasPan],
+  );
+
   function updateCanvasGridVisible(gridVisible: boolean) {
     canvasStateRef.current = { ...canvasStateRef.current, gridVisible };
     setCanvasGridVisible(gridVisible);
@@ -1988,8 +2159,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
   useEffect(() => {
     const handleZoomShortcuts = (event: KeyboardEvent) => {
-      if (canvasTabStatus !== "active") return;
-      if (event.defaultPrevented || event.altKey) return;
+      if (
+        showCanvasTabWarning ||
+        event.defaultPrevented ||
+        event.altKey
+      ) {
+        return;
+      }
 
       const target = event.target;
       if (
@@ -2037,9 +2213,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return () => window.removeEventListener("keydown", handleZoomShortcuts, true);
   }, [
     centerCanvasContent,
-    canvasTabStatus,
     changeCanvasZoom,
     fitCanvasContent,
+    showCanvasTabWarning,
     updateCanvasZoom,
   ]);
 
@@ -3131,6 +3307,191 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return null;
   }
 
+  function isCanvasImageMedia(image: CanvasImage) {
+    if (image.mimeType) return image.mimeType.startsWith("image/");
+    return /\.(?:avif|gif|jpe?g|png|webp)$/i.test(image.fileName);
+  }
+
+  async function getExistingCanvasMediaFingerprint(
+    image: CanvasImage,
+  ): Promise<CanvasMediaFingerprint> {
+    if (!isProjectId(projectId)) {
+      throw new Error("Open a saved project before checking for duplicates.");
+    }
+
+    const cached = canvasMediaFingerprintCacheRef.current.get(image.id);
+    if (cached) return cached;
+
+    const fingerprint = (async () => {
+      let file = image.sourceFile;
+      if (!file && image.storagePath) {
+        const response = await fetch("/api/canvas-media", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "download",
+            projectId,
+            storagePath: image.storagePath,
+          }),
+        });
+        if (!response.ok) {
+          const body: unknown = await response.json().catch(() => null);
+          const message =
+            isRecord(body) && typeof body.error === "string"
+              ? body.error
+              : `Could not read existing media (HTTP ${response.status}).`;
+          throw new Error(message);
+        }
+
+        const blob = await response.blob();
+        file = new File([blob], image.fileName, {
+          type: image.mimeType ?? blob.type,
+        });
+      } else if (!file) {
+        const sourceUrl = image.sourceUrl ?? image.signedUrl;
+        if (!sourceUrl) {
+          throw new Error("The existing media has no readable source.");
+        }
+        file = await downloadCanvasImage(
+          parseCanvasHttpsUrl(sourceUrl),
+          projectId,
+          image.fileName,
+        );
+      }
+
+      return fingerprintCanvasMedia(file);
+    })();
+
+    canvasMediaFingerprintCacheRef.current.set(image.id, fingerprint);
+    try {
+      return await fingerprint;
+    } catch (error) {
+      canvasMediaFingerprintCacheRef.current.delete(image.id);
+      throw error;
+    }
+  }
+
+  async function detectCanvasMediaDuplicates(
+    entries: {
+      file: File;
+      sourceUrl: string | null;
+      position: { x: number; y: number };
+    }[],
+  ) {
+    const incomingResults = await settleWithConcurrency(
+      entries,
+      CANVAS_MEDIA_PARALLEL_TRANSFERS,
+      ({ file }) => fingerprintCanvasMedia(file),
+    );
+    const incomingFingerprints = incomingResults.map((result) =>
+      result.status === "fulfilled" ? result.value : null,
+    );
+    const sourceUrls = entries.map(({ sourceUrl }) =>
+      normalizeCanvasSourceUrl(sourceUrl),
+    );
+    const existingSourceUrls = new Set(
+      canvasImages
+        .map((image) => normalizeCanvasSourceUrl(image.sourceUrl))
+        .filter((sourceUrl): sourceUrl is string => sourceUrl !== null),
+    );
+
+    let incompleteChecks = incomingResults.filter(
+      (result) =>
+        result.status === "rejected" ||
+        (result.status === "fulfilled" &&
+          (result.value.contentHashFailed || result.value.visualHashFailed)),
+    ).length;
+
+    const existingCandidates = canvasImages.filter((image) =>
+      entries.some((entry, index) => {
+        const sourceUrl = sourceUrls[index];
+        if (
+          sourceUrl &&
+          sourceUrl === normalizeCanvasSourceUrl(image.sourceUrl)
+        ) {
+          return false;
+        }
+
+        const sameSize =
+          image.fileSize === null || image.fileSize === entry.file.size;
+        const visualComparison =
+          entry.file.type.startsWith("image/") && isCanvasImageMedia(image);
+        return sameSize || visualComparison;
+      }),
+    );
+    const existingResults = await settleWithConcurrency(
+      existingCandidates,
+      CANVAS_MEDIA_PARALLEL_TRANSFERS,
+      getExistingCanvasMediaFingerprint,
+    );
+    const existingFingerprints = new Map<
+      string,
+      CanvasMediaFingerprint | null
+    >();
+    existingResults.forEach((result, index) => {
+      const image = existingCandidates[index];
+      if (result.status === "rejected") {
+        existingFingerprints.set(image.id, null);
+        incompleteChecks += 1;
+        return;
+      }
+      existingFingerprints.set(image.id, result.value);
+      if (
+        result.value.contentHashFailed ||
+        result.value.visualHashFailed
+      ) {
+        incompleteChecks += 1;
+      }
+    });
+
+    const duplicateIndexes = new Set<number>();
+    for (let index = 0; index < entries.length; index += 1) {
+      const sourceUrl = sourceUrls[index];
+      const fingerprint = incomingFingerprints[index];
+      if (sourceUrl && existingSourceUrls.has(sourceUrl)) {
+        duplicateIndexes.add(index);
+        continue;
+      }
+
+      for (let previousIndex = 0; previousIndex < index; previousIndex += 1) {
+        const previousFingerprint = incomingFingerprints[previousIndex];
+        if (
+          fingerprint &&
+          previousFingerprint &&
+          ((fingerprint.contentHash &&
+            fingerprint.contentHash === previousFingerprint.contentHash) ||
+            areCanvasImagesVisuallySimilar(
+              fingerprint.visualHash,
+              previousFingerprint.visualHash,
+            ))
+        ) {
+          duplicateIndexes.add(index);
+          break;
+        }
+      }
+      if (duplicateIndexes.has(index)) continue;
+
+      for (const image of existingCandidates) {
+        const existingFingerprint = existingFingerprints.get(image.id);
+        if (
+          fingerprint &&
+          existingFingerprint &&
+          ((fingerprint.contentHash &&
+            fingerprint.contentHash === existingFingerprint.contentHash) ||
+            areCanvasImagesVisuallySimilar(
+              fingerprint.visualHash,
+              existingFingerprint.visualHash,
+            ))
+        ) {
+          duplicateIndexes.add(index);
+          break;
+        }
+      }
+    }
+
+    return { duplicateIndexes, incompleteChecks, incomingFingerprints };
+  }
+
   // Uploads files with one signing request, parallel transfers to R2, and one
   // insert for all rows. Files whose rows are not saved are deleted again.
   async function uploadCanvasFiles(
@@ -3152,7 +3513,14 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       if (problem) failures.push(`${file.name}: ${problem}`);
       return !problem;
     });
-    if (valid.length === 0) return { uploaded: [], failures };
+    if (valid.length === 0) {
+      return {
+        uploaded: [],
+        failures,
+        duplicateCount: 0,
+        incompleteDuplicateCheckCount: 0,
+      };
+    }
 
     let uploads: CanvasMediaUpload[];
     try {
@@ -3162,21 +3530,51 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       );
     } catch (error) {
       failAll(valid, error);
-      return { uploaded: [], failures };
+      return {
+        uploaded: [],
+        failures,
+        duplicateCount: 0,
+        incompleteDuplicateCheckCount: 0,
+      };
+    }
+
+    let duplicateIndexes = new Set<number>();
+    let incomingFingerprints: (CanvasMediaFingerprint | null)[] = [];
+    let incompleteDuplicateCheckCount = 0;
+    setIsCheckingCanvasDuplicates(true);
+    try {
+      const duplicateScan = await detectCanvasMediaDuplicates(valid);
+      duplicateIndexes = duplicateScan.duplicateIndexes;
+      incompleteDuplicateCheckCount = duplicateScan.incompleteChecks;
+      incomingFingerprints = duplicateScan.incomingFingerprints;
+    } catch (error) {
+      console.error("Could not check for duplicate canvas media:", error);
+      incompleteDuplicateCheckCount = valid.length;
+    } finally {
+      setIsCheckingCanvasDuplicates(false);
     }
 
     const transfers = await settleWithConcurrency(
-      valid.map((entry, index) => ({ entry, upload: uploads[index] })),
+      valid.map((entry, index) => ({
+        entry,
+        upload: uploads[index],
+        index,
+      })),
       CANVAS_MEDIA_PARALLEL_TRANSFERS,
-      ({ entry, upload }) => uploadCanvasMediaToR2(entry.file, upload.uploadUrl),
+      ({ entry, upload }) =>
+        uploadCanvasMediaToR2(entry.file, upload.uploadUrl),
     );
-    const transferred: { entry: (typeof entries)[number]; upload: CanvasMediaUpload }[] = [];
+    const transferred: {
+      entry: (typeof entries)[number];
+      upload: CanvasMediaUpload;
+      index: number;
+    }[] = [];
     const incomplete: StoredCanvasMedia[] = [];
     transfers.forEach((result, index) => {
       const entry = valid[index];
       const upload = uploads[index];
       if (result.status === "fulfilled") {
-        transferred.push({ entry, upload });
+        transferred.push({ entry, upload, index });
         return;
       }
       console.error(`Could not upload "${entry.file.name}":`, result.reason);
@@ -3184,7 +3582,14 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       incomplete.push({ storagePath: upload.storagePath, storageProvider: "r2" });
     });
     void removeIncompleteCanvasMedia(projectId, incomplete);
-    if (transferred.length === 0) return { uploaded: [], failures };
+    if (transferred.length === 0) {
+      return {
+        uploaded: [],
+        failures,
+        duplicateCount: 0,
+        incompleteDuplicateCheckCount: 0,
+      };
+    }
 
     const { data: rows, error: insertError } = await createBrowserSupabaseClient()
       .from("project_canvas_images")
@@ -3217,17 +3622,43 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         transferred.map(({ entry }) => entry),
         insertError ?? new Error("Could not save the images to this project."),
       );
-      return { uploaded: [], failures };
+      return {
+        uploaded: [],
+        failures,
+        duplicateCount: 0,
+        incompleteDuplicateCheckCount: 0,
+      };
     }
 
     const rowsByPath = new Map(rows.map((row) => [row.storage_path, row]));
-    const uploaded = transferred.flatMap(({ entry, upload }) => {
+    const uploaded = transferred.flatMap(({ entry, upload, index }) => {
       const row = rowsByPath.get(upload.storagePath);
       return row
-        ? [{ image: toCanvasImage(row, upload.signedUrl), file: entry.file }]
+        ? [
+            {
+              image: toCanvasImage(row, upload.signedUrl),
+              file: entry.file,
+              isDuplicate: duplicateIndexes.has(index),
+              fingerprint: incomingFingerprints[index],
+            },
+          ]
         : [];
     });
-    return { uploaded, failures };
+    for (const { image, fingerprint } of uploaded) {
+      if (fingerprint) {
+        canvasMediaFingerprintCacheRef.current.set(
+          image.id,
+          Promise.resolve(fingerprint),
+        );
+      }
+    }
+    return {
+      uploaded,
+      failures,
+      duplicateCount: uploaded.filter(({ isDuplicate }) => isDuplicate).length,
+      incompleteDuplicateCheckCount:
+        uploaded.length > 0 ? incompleteDuplicateCheckCount : 0,
+    };
   }
 
   async function importCanvasImageFromUrl(
@@ -3237,6 +3668,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (importingLinkRef.current) return;
     if (!isProjectId(projectId)) {
       throw new Error("Open a saved project before importing image links.");
+    }
+    if (!canvasImagesLoadedRef.current) {
+      throw new Error("Wait for the canvas media to finish loading.");
     }
     if (
       isUploadingImages ||
@@ -3256,6 +3690,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     importingLinkRef.current = true;
     setIsImportingLink(true);
     setCanvasError(null);
+    setCanvasDuplicateWarning(null);
     try {
       const shouldResolve =
         isSupportedImportPlatform(platform) && !isDirectMediaUrl(url);
@@ -3295,10 +3730,16 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           },
         ];
       });
-      const { uploaded, failures: uploadFailures } =
+      const uploadResult =
         files.length > 0
           ? await uploadCanvasFiles(projectId, files)
-          : { uploaded: [], failures: [] };
+          : {
+              uploaded: [],
+              failures: [],
+              duplicateCount: 0,
+              incompleteDuplicateCheckCount: 0,
+            };
+      const { uploaded, failures: uploadFailures } = uploadResult;
       failures.push(...uploadFailures);
       const importedCount = uploaded.length;
 
@@ -3319,6 +3760,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           `Imported ${importedCount} of ${mediaItems.length}. ${failures[0]}`,
         );
       }
+      const duplicateWarning = getCanvasDuplicateWarning(
+        uploadResult.duplicateCount,
+        uploadResult.incompleteDuplicateCheckCount,
+      );
+      if (duplicateWarning) setCanvasDuplicateWarning(duplicateWarning);
     } finally {
       importingLinkRef.current = false;
       setIsImportingLink(false);
@@ -3335,11 +3781,17 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       setCanvasError("Open a saved project before uploading images.");
       return;
     }
+    if (!canvasImagesLoadedRef.current) {
+      setCanvasError("Wait for the canvas media to finish loading.");
+      return;
+    }
     if (isUploadingImages) return;
 
     setIsUploadingImages(true);
     setCanvasError(null);
+    setCanvasDuplicateWarning(null);
     const failures: string[] = [];
+    let duplicateWarning: string | null = null;
     const basePosition = dropPosition ??
       getCanvasCenterPosition() ?? { x: 0, y: 0 };
 
@@ -3357,6 +3809,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         })),
       );
       failures.push(...result.failures);
+      duplicateWarning = getCanvasDuplicateWarning(
+        result.duplicateCount,
+        result.incompleteDuplicateCheckCount,
+      );
 
       if (result.uploaded.length > 0) {
         setCanvasImages((images) => [
@@ -3391,6 +3847,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       }
       setCanvasError(visibleFailures.join(" "));
     }
+    if (duplicateWarning) setCanvasDuplicateWarning(duplicateWarning);
   }
 
   function handleImageInputChange(event: ReactChangeEvent<HTMLInputElement>) {
@@ -3640,9 +4097,17 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     const handlePointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
 
-      if (!menuRef.current?.contains(event.target)) {
+      const sidebar = document.getElementById("canvas-sidebar");
+      const settingsSidebar = document.getElementById(
+        "canvas-settings-sidebar",
+      );
+      if (
+        !menuRef.current?.contains(event.target) &&
+        !sidebar?.contains(event.target) &&
+        !settingsSidebar?.contains(event.target) &&
+        !sidebarToggleRef.current?.contains(event.target)
+      ) {
         setMenuOpen(false);
-        setSearchOpen(false);
       }
       if (!toolbarRef.current?.contains(event.target)) {
         setShapePickerOpen(false);
@@ -3656,6 +4121,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       updateCanvasZoom(canvasZoomRef.current * factor);
     };
     const handleWheel = (event: WheelEvent) => {
+      if (showCanvasTabWarning) {
+        event.preventDefault();
+        return;
+      }
       if (event.ctrlKey) {
         event.preventDefault();
         adjustCanvasZoom(Math.exp(-event.deltaY * 0.002));
@@ -3688,10 +4157,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     let previousGestureScale = 1;
     const handleGestureStart = (event: Event) => {
       event.preventDefault();
+      if (showCanvasTabWarning) return;
       previousGestureScale = 1;
     };
     const handleGestureChange = (event: Event) => {
       event.preventDefault();
+      if (showCanvasTabWarning) return;
       if (!("scale" in event) || typeof event.scale !== "number") return;
 
       adjustCanvasZoom(event.scale / previousGestureScale);
@@ -3726,7 +4197,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         style.height = previous[index].height;
       });
     };
-  }, [setCanvasPan, updateCanvasZoom]);
+  }, [setCanvasPan, showCanvasTabWarning, updateCanvasZoom]);
 
   useLayoutEffect(() => {
     const panel = zoomPanelRef.current;
@@ -4018,7 +4489,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     ? canvasItemOrder.indexOf(selectedCanvasItem)
     : -1;
   return (
-    <main className="fixed inset-0 h-dvh w-screen overflow-hidden overscroll-none bg-zinc-50 font-sans dark:bg-black">
+    <main
+      inert={showCanvasTabWarning}
+      className="fixed inset-0 h-dvh w-screen overflow-hidden overscroll-none bg-zinc-50 font-sans dark:bg-black"
+    >
       <div
         ref={canvasRef}
         role="application"
@@ -4283,41 +4757,80 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         />
       </div>
 
-      {(canvasError || isUploadingImages || isImportingLink) && (
-        <div className="absolute left-1/2 font-semibold top-14 z-40 flex max-w-[30vw] -translate-x-1/2 items-center gap-2 rounded-xl border  border-black/10  bg-white  px-2 py-2 text-xs text-black shadow-lg">
-          {canvasError ? (
-            <p role="alert" className="break-words">
-              {canvasError}
-            </p>
-          ) : (
-            <div role="status" className="flex items-center gap-1">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                height="16px"
-                width="16px"
-                fill="#999"
-                className="animate-spin"
+      {(canvasError ||
+        isUploadingImages ||
+        isImportingLink ||
+        isCheckingCanvasDuplicates ||
+        canvasDuplicateWarning ||
+        showCanvasTabWarning) &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className={`absolute left-1/2 top-14 z-40 flex max-w-[30vw] -translate-x-1/2 items-center gap-2 rounded-xl border px-2 py-2 text-xs font-semibold shadow-lg ${
+              showCanvasTabWarning || canvasDuplicateWarning
+                ? "border-amber-300 bg-amber-50 text-amber-950"
+                : "border-black/10 bg-white text-black"
+            }`}
+          >
+            {canvasError ? (
+              <p role="alert" className="break-words">
+                {canvasError}
+              </p>
+            ) : isUploadingImages ||
+              isImportingLink ||
+              isCheckingCanvasDuplicates ? (
+              <div role="status" className="flex items-center gap-1">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  height="16px"
+                  width="16px"
+                  fill="#999"
+                  className="animate-spin"
+                >
+                  <path d="M8.13,21.21Q6.3,20.43 4.94,19.06Q3.58,17.7 2.79,15.88T2,11.99T2.79,8.11T4.94,4.94T8.13,2.79T12,2q0.43,0 0.71,0.29T13,3q0,0.42-0.29,0.71T12,4Q8.68,4 6.34,6.34T4,12t2.34,5.66T12,20t5.66-2.34T20,12q0-0.43 0.29-0.71T21,11q0.43 0 0.71,0.29T22,12q0,2.05-0.79,3.88t-2.15,3.19t-3.17,2.15T12.01,22T8.13,21.21Z" />
+                </svg>
+                <span>
+                  {isCheckingCanvasDuplicates
+                    ? "Checking for duplicates..."
+                    : isImportingLink
+                    ? "Importing media..."
+                    : "Uploading images..."}
+                </span>
+              </div>
+            ) : null}
+            {showCanvasTabWarning && (
+              <p role="status" className="break-words">
+                Open elsewhere. Edits may conflict.
+              </p>
+            )}
+            {canvasDuplicateWarning && (
+              <p role="status" className="break-words">
+                {canvasDuplicateWarning}
+              </p>
+            )}
+            {(canvasError || showCanvasTabWarning || canvasDuplicateWarning) && (
+              <button
+                ref={canvasMessageDismissRef}
+                type="button"
+                aria-label="Dismiss canvas message"
+                className="w-4 bg-[#D9D9D9] h-4 flex items-center justify-center rounded-sm mute"
+                onClick={() => {
+                  if (canvasError) {
+                    setCanvasError(null);
+                  }
+                  if (canvasDuplicateWarning) setCanvasDuplicateWarning(null);
+                  if (showCanvasTabWarning) {
+                    setIsCanvasTabWarningDismissed(true);
+                  }
+                }}
               >
-                <path d="M8.13,21.21Q6.3,20.43 4.94,19.06Q3.58,17.7 2.79,15.88T2,11.99T2.79,8.11T4.94,4.94T8.13,2.79T12,2q0.43,0 0.71,0.29T13,3q0,0.42-0.29,0.71T12,4Q8.68,4 6.34,6.34T4,12t2.34,5.66T12,20t5.66-2.34T20,12q0-0.43 0.29-0.71T21,11q0.43,0 0.71,0.29T22,12q0,2.05-0.79,3.88t-2.15,3.19t-3.17,2.15T12.01,22T8.13,21.21Z" />
-              </svg>
-              <span>
-                {isImportingLink ? "Importing media..." : "Uploading images..."}
-              </span>
-            </div>
-          )}
-          {canvasError && (
-            <button
-              type="button"
-              aria-label="Dismiss canvas message"
-              className="w-4 bg-[#D9D9D9] h-4 flex items-center justify-center rounded-sm mute"
-              onClick={() => setCanvasError(null)}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-      )}
+                <X size={14} />
+              </button>
+            )}
+          </div>,
+          document.body,
+        )}
       {!hasCanvasContent && (
         <div
           aria-hidden="true"
@@ -4338,20 +4851,41 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       )}
       <div
         ref={menuRef}
-        id="bottom-left-menu"
         className={`absolute ${
-          canvasRulersVisible ? "bottom-4 left-4" : "bottom-2 left-2"
-        } flex origin-bottom-left transform-gpu rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[width,height,transform,bottom,left] duration-300 ease-out ${
-          searchOpen
-            ? "h-[70dvh] w-68 scale-100 items-start justify-start"
-            : menuOpen
-              ? "h-100 w-68 scale-100 items-start justify-start"
-              : "h-10 w-19 scale-95 items-center justify-center"
+          canvasRulersVisible ? "right-4 top-3.5" : "right-2 top-2"
+        } z-20 h-10 w-fit flex gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white`}
+      >
+        <button
+          aria-label={menuOpen ? "Close menu" : "Open menu"}
+          aria-expanded={menuOpen}
+          aria-controls="canvas-settings-sidebar"
+          className={`${buttonControls}  z-10`}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          <IoMenuOutline size={20} className={iconClass} />
+        </button>
+        
+        <button
+          type="button"
+          aria-label="Reserved button"
+          title="Coming soon"
+          disabled
+          className={`${buttonControls} absolute hidden right-[2.4rem] top-0.5 z-10`}
+        />
+      </div>
+      <aside
+        id="canvas-settings-sidebar"
+        aria-hidden={!menuOpen}
+        inert={!menuOpen}
+        className={`pointer-events-none absolute bottom-15 right-0 top-15 z-[1] flex w-80 ${
+          canvasRulersVisible ? "pr-4" : "pr-2"
+        } text-white transition-[translate,padding] duration-300 ease-out ${
+          menuOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
-        {menuOpen && (
+        <div className="pointer-events-auto flex h-fit w-full flex-col overflow-y-auto rounded-xl bg-[#333333] p-1">
           <div className="flex h-full w-full flex-col gap-2 p-1">
-            <div className=" flex-col gap-1   w-full flex justify-end text-sm font-medium">
+            <div className="flex w-full flex-col gap-1 text-sm font-medium">
               <div>
                 <p className="mb-2 px-2 text-xs font-semibold leading-tight text-white/70">
                   Canvas Settings
@@ -4469,62 +5003,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               </div>
             </div>{" "}
           </div>
-        )}
-        {searchOpen && (
-          <div className="absolute inset-x-3 bottom-12 top-3 flex flex-col gap-2">
-            <div className="flex w-full items-center gap-2 rounded-md bg-white/10 px-2 focus-within:border-white/30">
-              <Search size={18} className="shrink-0 text-white/60" />
-              <input
-                type="text"
-                aria-label="Search"
-                placeholder="Search"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                className="h-8 min-w-0 flex-1 bg-transparent text-sm font-medium text-white outline-none placeholder:text-white/50"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  className="shrink-0 cursor-pointe text-white/60 hover:text-white"
-                  onClick={() => setSearchQuery("")}
-                >
-                  <Delete size={16} />
-                </button>
-              )}
-            </div>
-            <p className="flex flex-1 capitalize  items-center justify-center text-xs font-semibold">
-              No results found
-            </p>
-          </div>
-        )}
-        <button
-          aria-label={menuOpen ? "Close menu" : "Open menu"}
-          aria-expanded={menuOpen}
-          aria-controls="bottom-left-menu"
-          className={`${buttonControls} absolute bottom-0.5 left-0.5 z-10`}
-          onClick={() => {
-            setSidebarOpen(false);
-            setMenuOpen((open) => !open);
-            setSearchOpen(false);
-          }}
-        >
-          <IoMenuOutline size={20} className={iconClass} />
-        </button>
-        <button
-          aria-label="Search"
-          title="Search"
-          aria-expanded={searchOpen}
-          className={`${buttonControls} absolute bottom-0.5 left-[2.4rem] z-10`}
-          onClick={() => {
-            setSidebarOpen(false);
-            setSearchOpen((open) => !open);
-            setMenuOpen(false);
-          }}
-        >
-          <Search size={20} className={iconClass} />
-        </button>
-      </div>
+        </div>
+      </aside>
 
       <div
         ref={toolbarRef}
@@ -4873,6 +5353,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       <Sidebar
         isOpen={sidebarOpen}
         rulersVisible={canvasRulersVisible}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        searchResults={canvasSearchResults}
+        onSelectSearchResult={focusCanvasSearchResult}
       />
 
       <div
@@ -4911,6 +5395,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           </svg>
         </Link>
         <button
+          ref={sidebarToggleRef}
           type="button"
           aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
           aria-expanded={sidebarOpen}
@@ -4964,8 +5449,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       </div>
       <div
         className={`absolute ${
-          canvasRulersVisible ? "right-4 top-3.5" : "right-2 top-2"
-        } flex items-center gap-1 rounded-xl bg-[#333] p-1 text-white transition-[top,right] duration-300 ease-out`}
+          canvasRulersVisible ? "bottom-4 left-4" : "bottom-2 left-2"
+        } flex items-center gap-1 rounded-xl bg-[#333] p-1 text-white transition-[bottom,left] duration-300 ease-out`}
       >
         <button
           type="button"
@@ -5260,7 +5745,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           )}
         </AnimatedModal>
       )}
-      <CanvasTabGuard onStatusChange={setCanvasTabStatus} />
+      <CanvasTabWarning
+        projectId={projectId}
+        onDuplicateChange={handleCanvasTabDuplicateChange}
+      />
     </main>
   );
 }

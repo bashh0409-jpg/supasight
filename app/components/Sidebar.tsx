@@ -8,17 +8,41 @@ import PromptComposer from "./sidebar/PromptComposer";
 import { useAttachments } from "./sidebar/useAttachments";
 import { usePromptPlaceholder } from "./sidebar/usePromptPlaceholder";
 import type { ChangeDecision, ConversationMessage } from "./sidebar/types";
-import { X } from "lucide-react";
-import MoodboardDropZone from "./MoodboardDropZone";
+import {
+  Film,
+  Globe,
+  Image as ImageIcon,
+  Scan,
+  Search,
+  X,
+} from "lucide-react";
+
+type SidebarSearchResult = {
+  key: string;
+  category: "Image" | "Video" | "Link" | "Shape";
+  title: string;
+  detail: string;
+};
 
 type SidebarProps = {
   isOpen: boolean;
   rulersVisible: boolean;
+  searchQuery: string;
+  onSearchQueryChange: (query: string) => void;
+  searchResults: SidebarSearchResult[];
+  onSelectSearchResult: (key: string) => void;
 };
 
 type SidebarTab = "agent" | "layers" | "export" | "styles";
 
-export default function Sidebar({ isOpen, rulersVisible }: SidebarProps) {
+export default function Sidebar({
+  isOpen,
+  rulersVisible,
+  searchQuery,
+  onSearchQueryChange,
+  searchResults,
+  onSelectSearchResult,
+}: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -193,9 +217,102 @@ export default function Sidebar({ isOpen, rulersVisible }: SidebarProps) {
 
         {/* Layers */}
         {activeTab === "layers" && (
-          <div className="flex flex-1 flex-col overflow-y-auto p-2">
-            <div className="flex flex-1 items-center justify-center px-3 py-2 text-center text-[10px] font-semibold">
-              Your canvas layers will appear here.
+          <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+            <div className="flex w-full items-center gap-2 rounded-md bg-white/10 px-2 focus-within:border-white/30">
+              <Search size={16} className="shrink-0 text-white/60" />
+              <input
+                type="text"
+                aria-label="Search canvas layers"
+                placeholder="Search files, links, shapes"
+                value={searchQuery}
+                onChange={(event) => onSearchQueryChange(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.stopPropagation();
+                    onSearchQueryChange("");
+                  } else if (event.key === "Enter" && searchResults[0]) {
+                    event.preventDefault();
+                    onSelectSearchResult(searchResults[0].key);
+                  }
+                }}
+                className="h-8 min-w-0 flex-1 bg-transparent text-sm font-medium text-white outline-none placeholder:text-white/50"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  className="shrink-0 cursor-pointer text-white/60 hover:text-white"
+                  onClick={() => onSearchQueryChange("")}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <div
+              aria-live="polite"
+              className="min-h-0 flex-1 overflow-y-auto rounded-md p-1"
+            >
+              {!searchQuery.trim() ? (
+                <p className="flex h-full items-center justify-center px-3 py-2 text-center text-[10px] font-semibold text-white/60">
+                  Search this canvas by filename, source URL, link, or shape.
+                </p>
+              ) : searchResults.length === 0 ? (
+                <p className="px-3 py-4 text-center text-xs text-white/60">
+                  No results found.
+                </p>
+              ) : (
+                <>
+                  <p className="px-2 py-1 text-[11px] font-semibold text-white/50">
+                    {searchResults.length > 50
+                      ? `Showing the first 50 of ${searchResults.length} results`
+                      : `${searchResults.length} ${searchResults.length === 1 ? "result" : "results"}`}
+                  </p>
+                  <div
+                    role="group"
+                    aria-label="Canvas search results"
+                    className="flex flex-col gap-1"
+                  >
+                    {searchResults.slice(0, 50).map((result) => (
+                      <button
+                        key={result.key}
+                        type="button"
+                        aria-label={`Focus ${result.category}: ${result.title}`}
+                        className="flex w-full min-w-0 items-center gap-1 rounded-md px-2 py-2 text-left transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+                        onClick={() => onSelectSearchResult(result.key)}
+                      >
+                        {result.category === "Link" ? (
+                          <Globe
+                            aria-hidden="true"
+                            size={13}
+                            className="shrink-0 text-white/60"
+                          />
+                        ) : result.category === "Video" ? (
+                          <Film
+                            aria-hidden="true"
+                            size={13}
+                            className="shrink-0"
+                          />
+                        ) : result.category === "Image" ? (
+                          <ImageIcon
+                            aria-hidden="true"
+                            size={13}
+                            className="shrink-0"
+                          />
+                        ) : (
+                          <Scan
+                            aria-hidden="true"
+                            size={13}
+                            className="shrink-0"
+                          />
+                        )}
+                        <span className="block min-w-0 flex-1 truncate text-[10px] font-semibold uppercase text-white">
+                          {result.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}
