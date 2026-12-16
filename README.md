@@ -29,6 +29,10 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 Email sign-in uses a passwordless link. Successful OAuth and email sign-ins return to `/projects`; unauthenticated visits to `/c` or `/projects` are redirected to sign-in.
 
+### Google Fonts catalog
+
+The authenticated `/api/fonts` endpoint provides the full Google Fonts family catalog for future canvas typography and accepts an optional `q` search parameter. To enable it, enable the Google Fonts Developer API in Google Cloud, create an API key restricted to that API, and set `GOOGLE_FONTS_API_KEY` in `.env.local` and your deployment environment. Keep this key server-only; font file URLs are not returned by the endpoint.
+
 ## Project storage
 
 Run [`supabase/projects.sql`](./supabase/projects.sql) in the Supabase SQL Editor to create or update the projects table schema; it is safe to rerun. Apply each file in [`supabase/migrations/`](./supabase/migrations/) in timestamp order. Run [`20261212135400_project_sharing.sql`](./supabase/migrations/20261212135400_project_sharing.sql) to add project sharing. Owners can keep projects private, allow all signed-in users to view them, or allow specific signed-in accounts by email. Email sharing does not send invitations; recipients must sign in with an allowed address.
@@ -52,6 +56,8 @@ Configure the R2 bucket's CORS policy to allow `PUT`, `GET`, and `HEAD` from `ht
 Apply [`20261214073000_canvas_save_reliability.sql`](./supabase/migrations/20261214073000_canvas_save_reliability.sql) after the canvas-state and item-layer-order migrations. It adds conflict-aware canvas saves, transactional undo/redo image changes, and the database check used for orphaned R2 media cleanup.
 
 Keep [`20261214120000_canvas_item_styles.sql`](./supabase/migrations/20261214120000_canvas_item_styles.sql) in the migration history, then apply [`20261214143800_remove_canvas_item_styles.sql`](./supabase/migrations/20261214143800_remove_canvas_item_styles.sql) to remove its unused style column and restore the image undo/redo function.
+
+Apply [`20261216150000_canvas_layer_names.sql`](./supabase/migrations/20261216150000_canvas_layer_names.sql) after the canvas save reliability migration to persist renamed canvas folders and layers with their project.
 
 ### Media imports
 

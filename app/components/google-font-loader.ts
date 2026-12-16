@@ -1,0 +1,22 @@
+const loadedFontStylesheets = new Map<string, HTMLLinkElement>();
+
+export function loadGoogleFontStylesheet(family: string, weight?: number) {
+  const key = weight ? `${family}:wght@${weight}` : family;
+  if (loadedFontStylesheets.has(key)) return;
+
+  const url = new URL("https://fonts.googleapis.com/css2");
+  url.searchParams.set("family", key);
+  url.searchParams.set("display", "swap");
+
+  const stylesheet = document.createElement("link");
+  stylesheet.rel = "stylesheet";
+  stylesheet.href = url.toString();
+  stylesheet.onerror = () => {
+    console.error(`Could not load Google Font "${key}".`);
+    loadedFontStylesheets.delete(key);
+    stylesheet.remove();
+  };
+
+  loadedFontStylesheets.set(key, stylesheet);
+  document.head.append(stylesheet);
+}

@@ -12,3 +12,10 @@ export type ConversationMessage = {
 };
 
 export type ChangeDecision = "allowed" | "rejected" | "reviewing" | null;
+
+export type SidebarSearchResult = {
+  key: string;
+  category: "Image" | "Video" | "Link" | "Shape";
+  title: string;
+  detail: string;
+};

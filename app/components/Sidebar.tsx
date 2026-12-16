@@ -3,26 +3,21 @@
 import { useEffect, useRef, useState } from "react";
 import ChangeReviewBar from "./sidebar/ChangeReviewBar";
 import ConversationPanel from "./sidebar/ConversationPanel";
+import LayersSearch from "./sidebar/LayersSearch";
 import PromptSuggestions from "./sidebar/PromptSuggestions";
 import PromptComposer from "./sidebar/PromptComposer";
+import StylesPanel from "./sidebar/styles/StylesPanel";
+import SelectField from "./sidebar/styles/controls/SelectField";
+import StyleField from "./sidebar/styles/controls/StyleField";
+import StyleSection from "./sidebar/styles/StyleSection";
 import { useAttachments } from "./sidebar/useAttachments";
 import { usePromptPlaceholder } from "./sidebar/usePromptPlaceholder";
-import type { ChangeDecision, ConversationMessage } from "./sidebar/types";
-import {
-  Film,
-  Globe,
-  Image as ImageIcon,
-  Scan,
-  Search,
-  X,
-} from "lucide-react";
-
-type SidebarSearchResult = {
-  key: string;
-  category: "Image" | "Video" | "Link" | "Shape";
-  title: string;
-  detail: string;
-};
+import type {
+  ChangeDecision,
+  ConversationMessage,
+  SidebarSearchResult,
+} from "./sidebar/types";
+import { X } from "lucide-react";
 
 type SidebarProps = {
   isOpen: boolean;
@@ -30,10 +25,32 @@ type SidebarProps = {
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
   searchResults: SidebarSearchResult[];
+  layerItems: SidebarSearchResult[];
+  selectedLayerKey: string | null;
+  folderName: string;
+  canRenameCanvasItems: boolean;
   onSelectSearchResult: (key: string) => void;
+  onRenameFolder: (name: string) => void;
+  onRenameLayer: (key: string, name: string) => void;
 };
 
 type SidebarTab = "agent" | "layers" | "export" | "styles";
+
+const EXPORT_SCALES = [".5x", "1x", "1.5x", "2x", "3x", "4x"].map(
+  (scale) => ({ value: scale, label: scale }),
+);
+const EXPORT_ORGANIZATIONS = [
+  { value: "suffix", label: "Suffix" },
+  { value: "folder", label: "Folder" },
+];
+const EXPORT_COLOR_PROFILES = [
+  { value: "srgb", label: "sRGB" },
+  { value: "p3", label: "P3" },
+];
+const EXPORT_FORMATS = ["png", "jpg", "svg"].map((format) => ({
+  value: format,
+  label: format.toUpperCase(),
+}));
 
 export default function Sidebar({
   isOpen,
@@ -41,7 +58,13 @@ export default function Sidebar({
   searchQuery,
   onSearchQueryChange,
   searchResults,
+  layerItems,
+  selectedLayerKey,
+  folderName,
+  canRenameCanvasItems,
   onSelectSearchResult,
+  onRenameFolder,
+  onRenameLayer,
 }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
   const [prompt, setPrompt] = useState("");
@@ -49,6 +72,18 @@ export default function Sidebar({
   const [isGenerating, setIsGenerating] = useState(false);
   const [changeDecision, setChangeDecision] = useState<ChangeDecision>(null);
   const [isBlankPanelOpen, setIsBlankPanelOpen] = useState(false);
+  const [exportScale, setExportScale] = useState("1x");
+  const [exportOrganization, setExportOrganization] = useState("suffix");
+  const [exportColorProfile, setExportColorProfile] = useState("srgb");
+  const [exportFormat, setExportFormat] = useState("png");
+  const [exportFileKey, setExportFileKey] = useState("");
+  const exportFileOptions = [
+    {
+      value: "",
+      label: layerItems.length > 0 ? "Select file" : "No files available",
+    },
+    ...layerItems.map((item) => ({ value: item.key, label: item.title })),
+  ];
 
   const responseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -199,122 +234,80 @@ export default function Sidebar({
           ))}
 
         {/* Styles */}
-        {activeTab === "styles" && (
-          <div className="flex flex-col flex-1 items-center justify-center px-3 py-2 text-center text-[10px] font-semibold">
-            Style controls go here.
-           
-       
-            
-          </div>
-        )}
+        {activeTab === "styles" && <StylesPanel />}
 
         {/* Export */}
         {activeTab === "export" && (
-          <div className="flex flex-1 items-center justify-center px-3 py-2 text-center text-[10px] font-semibold">
-            Export panel will appear here.
+          <div className="flex flex-1 flex-col overflow-y-auto px-2 py-1 text-[10px] font-semibold">
+            <StyleSection title="">
+              <StyleField label="Select file">
+                <div className="w-34">
+                  <SelectField
+                    label="Select file"
+                    value={exportFileKey}
+                    options={exportFileOptions}
+                    onChange={setExportFileKey}
+                    disabled={layerItems.length === 0}
+                  />
+                </div>
+              </StyleField>
+              <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
+                <div className="flex w-34 flex-col gap-2">
+                  <span className="pt-1 text-[10px] font-semibold text-white/60">
+                    Configure
+                  </span>
+                </div>
+                <div className="grid min-w-0 grid-cols-2 gap-2">
+                  <SelectField
+                    label="Export organization"
+                    value={exportOrganization}
+                    options={EXPORT_ORGANIZATIONS}
+                    onChange={setExportOrganization}
+                  />
+                  <SelectField
+                    label="Export scale"
+                    value={exportScale}
+                    options={EXPORT_SCALES}
+                    onChange={setExportScale}
+                  />
+                  <SelectField
+                    label="Export color profile"
+                    value={exportColorProfile}
+                    options={EXPORT_COLOR_PROFILES}
+                    onChange={setExportColorProfile}
+                  />
+                  <SelectField
+                    label="Export format"
+                    value={exportFormat}
+                    options={EXPORT_FORMATS}
+                    onChange={setExportFormat}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                className="h-7 w-full rounded bg-white/10 font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+              >
+                Export
+              </button>
+            </StyleSection>
           </div>
         )}
 
         {/* Layers */}
-        {activeTab === "layers" && (
-          <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-            <div className="flex w-full items-center gap-2 rounded-md bg-white/10 px-2 focus-within:border-white/30">
-              <Search size={16} className="shrink-0 text-white/60" />
-              <input
-                type="text"
-                aria-label="Search canvas layers"
-                placeholder="Search files, links, shapes"
-                value={searchQuery}
-                onChange={(event) => onSearchQueryChange(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.stopPropagation();
-                    onSearchQueryChange("");
-                  } else if (event.key === "Enter" && searchResults[0]) {
-                    event.preventDefault();
-                    onSelectSearchResult(searchResults[0].key);
-                  }
-                }}
-                className="h-8 min-w-0 flex-1 bg-transparent text-sm font-medium text-white outline-none placeholder:text-white/50"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  className="shrink-0 cursor-pointer text-white/60 hover:text-white"
-                  onClick={() => onSearchQueryChange("")}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-            <div
-              aria-live="polite"
-              className="min-h-0 flex-1 overflow-y-auto rounded-md p-1"
-            >
-              {!searchQuery.trim() ? (
-                <p className="flex h-full items-center justify-center px-3 py-2 text-center text-[10px] font-semibold text-white/60">
-                  Search this canvas by filename, source URL, link, or shape.
-                </p>
-              ) : searchResults.length === 0 ? (
-                <p className="px-3 py-4 text-center text-xs text-white/60">
-                  No results found.
-                </p>
-              ) : (
-                <>
-                  <p className="px-2 py-1 text-[11px] font-semibold text-white/50">
-                    {searchResults.length > 50
-                      ? `Showing the first 50 of ${searchResults.length} results`
-                      : `${searchResults.length} ${searchResults.length === 1 ? "result" : "results"}`}
-                  </p>
-                  <div
-                    role="group"
-                    aria-label="Canvas search results"
-                    className="flex flex-col gap-1"
-                  >
-                    {searchResults.slice(0, 50).map((result) => (
-                      <button
-                        key={result.key}
-                        type="button"
-                        aria-label={`Focus ${result.category}: ${result.title}`}
-                        className="flex w-full min-w-0 items-center gap-1 rounded-md px-2 py-2 text-left transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
-                        onClick={() => onSelectSearchResult(result.key)}
-                      >
-                        {result.category === "Link" ? (
-                          <Globe
-                            aria-hidden="true"
-                            size={13}
-                            className="shrink-0 text-white/60"
-                          />
-                        ) : result.category === "Video" ? (
-                          <Film
-                            aria-hidden="true"
-                            size={13}
-                            className="shrink-0"
-                          />
-                        ) : result.category === "Image" ? (
-                          <ImageIcon
-                            aria-hidden="true"
-                            size={13}
-                            className="shrink-0"
-                          />
-                        ) : (
-                          <Scan
-                            aria-hidden="true"
-                            size={13}
-                            className="shrink-0"
-                          />
-                        )}
-                        <span className="block min-w-0 flex-1 truncate text-[10px] font-semibold uppercase text-white">
-                          {result.title}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
+        {activeTab === "layers" && isOpen && (
+          <LayersSearch
+            canRename={canRenameCanvasItems}
+            folderName={folderName}
+            layerItems={layerItems}
+            onSearchQueryChange={onSearchQueryChange}
+            onSelectSearchResult={onSelectSearchResult}
+            onRenameFolder={onRenameFolder}
+            onRenameLayer={onRenameLayer}
+            searchQuery={searchQuery}
+            searchResults={searchResults}
+            selectedLayerKey={selectedLayerKey}
+          />
         )}
       </div>
     </aside>

@@ -411,6 +411,8 @@ type CanvasImageRow = {
 type CanvasState = {
   shapes: CanvasShape[];
   itemOrder: string[];
+  folderName: string;
+  itemNames: Record<string, string>;
   panX: number;
   panY: number;
   zoom: number;
@@ -422,6 +424,8 @@ type CanvasState = {
 type CanvasStateRow = {
   shapes: CanvasShape[];
   item_order: string[];
+  folder_name: string;
+  item_names: Record<string, string>;
   pan_x: number;
   pan_y: number;
   zoom: number;
@@ -828,6 +832,31 @@ const CANVAS_MEDIA_READ_BATCH_SIZE = 100;
 const CANVAS_MEDIA_UPLOAD_BATCH_SIZE = 50;
 const CANVAS_MEDIA_DELETE_BATCH_SIZE = 100;
 const CANVAS_MEDIA_PARALLEL_TRANSFERS = 3;
+const DEFAULT_CANVAS_FOLDER_NAME = "Desktop";
+const CANVAS_LAYER_NAME_MAX_LENGTH = 80;
+
+function normalizeCanvasFolderName(value: unknown) {
+  if (typeof value !== "string") return DEFAULT_CANVAS_FOLDER_NAME;
+  return (
+    value.trim().slice(0, CANVAS_LAYER_NAME_MAX_LENGTH) ||
+    DEFAULT_CANVAS_FOLDER_NAME
+  );
+}
+
+function normalizeCanvasItemNames(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+
+  const entries: [string, string][] = [];
+  for (const [key, rawName] of Object.entries(value)) {
+    if (!/^(image|shape):.+$/.test(key) || typeof rawName !== "string") {
+      continue;
+    }
+
+    const name = rawName.trim().slice(0, CANVAS_LAYER_NAME_MAX_LENGTH);
+    if (name) entries.push([key, name]);
+  }
+  return Object.fromEntries(entries);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -1033,6 +1062,8 @@ type CanvasStateSaveParams = {
   expected_revision: number;
   next_shapes: CanvasShape[];
   next_item_order: string[];
+  next_folder_name: string;
+  next_item_names: Record<string, string>;
   next_pan_x: number;
   next_pan_y: number;
   next_zoom: number;
@@ -1476,53 +1507,59 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [selectedCanvasItem, setSelectedCanvasItem] = useState<string | null>(
     null,
   );
-  const canvasSearchResults = useMemo(() => {
-    const terms = normalizeCanvasSearchText(searchQuery)
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    if (terms.length === 0) return [];
-
+  const [canvasFolderName, setCanvasFolderName] = useState(
+    DEFAULT_CANVAS_FOLDER_NAME,
+  );
+  const [canvasItemNames, setCanvasItemNames] = useState<
+    Record<string, string>
+  >({});
+  const canvasLayerItems = useMemo(() => {
     const results: CanvasSearchResult[] = canvasImages.map((image) => {
       const category =
         image.mimeType && isCanvasVideoType(image.mimeType) ? "Video" : "Image";
       const detail = image.sourceUrl ?? image.mimeType ?? "Canvas media";
+      const key = `image:${image.id}`;
+      const originalTitle = image.fileName || "Untitled media";
+      const title = canvasItemNames[key] ?? originalTitle;
 
       return {
-        key: `image:${image.id}`,
+        key,
         itemId: image.id,
         itemType: "image",
         category,
-        title: image.fileName || "Untitled media",
+        title,
         detail,
-        searchableText: `${image.fileName} ${image.sourceUrl ?? ""} ${image.mimeType ?? ""} ${category}`,
+        searchableText: `${title} ${originalTitle} ${image.sourceUrl ?? ""} ${image.mimeType ?? ""} ${category}`,
       };
     });
 
     for (const shape of canvasShapes) {
+      const key = `shape:${shape.id}`;
       if (shape.kind === "Link") {
         const safeUrl = getSafeCanvasLinkUrl(shape.url);
-        const title = safeUrl
+        const originalTitle = safeUrl
           ? new URL(safeUrl).hostname
           : "Invalid saved link";
+        const title = canvasItemNames[key] ?? originalTitle;
         results.push({
-          key: `shape:${shape.id}`,
+          key,
           itemId: String(shape.id),
           itemType: "shape",
           category: "Link",
           title,
           detail: shape.url,
-          searchableText: `${title} ${shape.url} link`,
+          searchableText: `${title} ${originalTitle} ${shape.url} link`,
         });
       } else {
+        const title = canvasItemNames[key] ?? shape.kind;
         results.push({
-          key: `shape:${shape.id}`,
+          key,
           itemId: String(shape.id),
           itemType: "shape",
           category: "Shape",
-          title: shape.kind,
+          title,
           detail: "Canvas shape",
-          searchableText: `${shape.kind} canvas shape`,
+          searchableText: `${title} ${shape.kind} canvas shape`,
         });
       }
     }
@@ -1532,19 +1569,25 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     );
 
     return results
-      .filter((result) => {
-        const searchableText = normalizeCanvasSearchText(
-          result.searchableText,
-        );
-        return terms.every((term) => searchableText.includes(term));
-      })
       .sort(
         (left, right) =>
           (orderIndex.get(left.key) ?? Number.MAX_SAFE_INTEGER) -
             (orderIndex.get(right.key) ?? Number.MAX_SAFE_INTEGER) ||
           left.title.localeCompare(right.title),
       );
-  }, [canvasImages, canvasItemOrder, canvasShapes, searchQuery]);
+  }, [canvasImages, canvasItemNames, canvasItemOrder, canvasShapes]);
+  const canvasSearchResults = useMemo(() => {
+    const terms = normalizeCanvasSearchText(searchQuery)
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (terms.length === 0) return [];
+
+    return canvasLayerItems.filter((result) => {
+      const searchableText = normalizeCanvasSearchText(result.searchableText);
+      return terms.every((term) => searchableText.includes(term));
+    });
+  }, [canvasLayerItems, searchQuery]);
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [isCheckingCanvasDuplicates, setIsCheckingCanvasDuplicates] =
     useState(false);
@@ -1553,6 +1596,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   >(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
+  const [canvasEditableProjectId, setCanvasEditableProjectId] = useState<
+    string | null
+  >(null);
+  const canRenameCanvasItems =
+    isProjectId(projectId) && canvasEditableProjectId === projectId;
   const canvasVideoAutoplay = useSyncExternalStore(
     subscribeToCanvasVideoAutoplay,
     getCanvasVideoAutoplaySnapshot,
@@ -1603,6 +1651,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const canvasStateRef = useRef<CanvasState>({
     shapes: [],
     itemOrder: [],
+    folderName: DEFAULT_CANVAS_FOLDER_NAME,
+    itemNames: {},
     panX: 0,
     panY: 0,
     zoom: 1,
@@ -1736,6 +1786,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   expected_revision: canvasStateRevisionRef.current,
                   next_shapes: state.shapes,
                   next_item_order: state.itemOrder,
+                  next_folder_name: state.folderName,
+                  next_item_names: state.itemNames,
                   next_pan_x: state.panX,
                   next_pan_y: state.panY,
                   next_zoom: state.zoom,
@@ -1752,6 +1804,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               const { code } = getCanvasErrorDetails(error);
               if (code === CANVAS_STATE_CONFLICT_CODE) {
                 canvasCanSaveRef.current = false;
+                setCanvasEditableProjectId(null);
                 canvasStateSavedChangeRef.current = canvasStateChangeRef.current;
                 undoHistoryRef.current = [];
                 redoHistoryRef.current = [];
@@ -1765,6 +1818,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               }
               if (code === "42501") {
                 canvasCanSaveRef.current = false;
+                setCanvasEditableProjectId(null);
                 setCanvasError(getCanvasStateErrorMessage(error));
                 return;
               }
@@ -1812,6 +1866,49 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       400,
     );
   }, [projectId, flushCanvasStateSave]);
+
+  const renameCanvasFolder = useCallback(
+    (name: string) => {
+      if (!canvasCanSaveRef.current) return;
+
+      const folderName = normalizeCanvasFolderName(name);
+      if (folderName === canvasStateRef.current.folderName) return;
+
+      setCanvasFolderName(folderName);
+      canvasStateRef.current = {
+        ...canvasStateRef.current,
+        folderName,
+      };
+      scheduleCanvasStateSave();
+    },
+    [scheduleCanvasStateSave],
+  );
+
+  const renameCanvasLayer = useCallback(
+    (itemKey: string, name: string) => {
+      if (!canvasCanSaveRef.current) return;
+      const currentItem = canvasLayerItems.find((item) => item.key === itemKey);
+      if (!currentItem) {
+        setCanvasError("This layer no longer exists in the canvas.");
+        return;
+      }
+
+      const layerName = name.trim().slice(0, CANVAS_LAYER_NAME_MAX_LENGTH);
+      if (!layerName || currentItem.title === layerName) return;
+
+      const itemNames = {
+        ...canvasStateRef.current.itemNames,
+        [itemKey]: layerName,
+      };
+      setCanvasItemNames(itemNames);
+      canvasStateRef.current = {
+        ...canvasStateRef.current,
+        itemNames,
+      };
+      scheduleCanvasStateSave();
+    },
+    [canvasLayerItems, scheduleCanvasStateSave],
+  );
 
   useEffect(() => {
     const { data } = createBrowserSupabaseClient().auth.onAuthStateChange(
@@ -2007,7 +2104,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
   const focusCanvasSearchResult = useCallback(
     (resultKey: string) => {
-      const result = canvasSearchResults.find(({ key }) => key === resultKey);
+      const result = canvasLayerItems.find(({ key }) => key === resultKey);
       if (!result) return;
 
       const canvas = canvasRef.current;
@@ -2038,7 +2135,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       );
       setMenuOpen(false);
     },
-    [canvasSearchResults, setCanvasPan],
+    [canvasLayerItems, setCanvasPan],
   );
 
   function updateCanvasGridVisible(gridVisible: boolean) {
@@ -4250,7 +4347,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             client
               .from("projects")
               .select(
-                "user_id, project_canvas_states(shapes, item_order, pan_x, pan_y, zoom, grid_visible, grid_opacity, snap_to_grid, revision)",
+                "user_id, project_canvas_states(shapes, item_order, folder_name, item_names, pan_x, pan_y, zoom, grid_visible, grid_opacity, snap_to_grid, revision)",
               )
               .eq("id", canvasProjectId)
               .maybeSingle()
@@ -4271,6 +4368,17 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         canSave = Boolean(
           project && project.user_id === session.session?.user.id,
         );
+        const folderName = savedState
+          ? normalizeCanvasFolderName(savedState.folder_name)
+          : DEFAULT_CANVAS_FOLDER_NAME;
+        const itemNames = normalizeCanvasItemNames(savedState?.item_names);
+        setCanvasFolderName(folderName);
+        setCanvasItemNames(itemNames);
+        canvasStateRef.current = {
+          ...canvasStateRef.current,
+          folderName,
+          itemNames,
+        };
         if (!savedState) return;
 
         const state: CanvasState = {
@@ -4285,6 +4393,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             canvasImagesRef.current,
             !canvasImagesLoadedRef.current,
           ),
+          folderName,
+          itemNames,
           panX: savedState.pan_x,
           panY: savedState.pan_y,
           zoom: savedState.zoom,
@@ -4312,6 +4422,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         if (active) {
           canvasStateLoadedRef.current = true;
           canvasCanSaveRef.current = canSave;
+          setCanvasEditableProjectId(canSave ? canvasProjectId : null);
           if (canSave) sweepOrphanedCanvasMedia(canvasProjectId);
         }
       }
@@ -5356,7 +5467,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         searchResults={canvasSearchResults}
+        layerItems={canvasLayerItems}
+        selectedLayerKey={selectedCanvasItem}
+        folderName={canvasFolderName}
+        canRenameCanvasItems={canRenameCanvasItems}
         onSelectSearchResult={focusCanvasSearchResult}
+        onRenameFolder={renameCanvasFolder}
+        onRenameLayer={renameCanvasLayer}
       />
 
       <div
