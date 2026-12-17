@@ -58,6 +58,16 @@ export async function resolvePinterest(
   const meta = extractMetaMedia(html);
   if (meta.length > 0) return meta;
 
+  if (
+    finalUrl.pathname.replace(/\/+$/, "") === "/login" ||
+    finalUrl.searchParams.get("auth_gate") === "1"
+  ) {
+    throw new MediaResolveError(
+      "Pinterest is requiring sign-in to access this pin. Try a publicly accessible pin, or upload the media directly.",
+      422,
+    );
+  }
+
   throw new MediaResolveError(
     `Could not extract media from this Pinterest pin (${finalUrl.hostname}).`,
     422,

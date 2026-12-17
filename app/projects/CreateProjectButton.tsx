@@ -32,8 +32,9 @@ export default function CreateProjectButton({
       state.projectTitle ?? "Project",
       state.projectId,
     );
-    showProjectTransition("Project created", {
+    showProjectTransition(state.projectTitle ?? "Project created", {
       onCovered: () => router.push(projectHref),
+      waitForCanvas: true,
     });
   }, [router, showProjectTransition, state.projectId, state.projectTitle]);
 

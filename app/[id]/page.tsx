@@ -87,6 +87,10 @@ import Sidebar from "../components/Sidebar";
 import UserAvatar from "../components/UserAvatar";
 import ProjectLastViewed from "../projects/ProjectLastViewed";
 import { useSidebarPreference } from "./useSidebarPreference";
+import type {
+  FrameSettings,
+  FrameSettingsUpdate,
+} from "../components/sidebar/types";
 
 const iconClass = "stroke-[1.5]  text-white";
 
@@ -353,6 +357,16 @@ type CanvasShape =
     }
   | {
       id: number;
+      kind: "Frame";
+      name: string;
+      width: number;
+      height: number;
+      fill?: string;
+      x: number;
+      y: number;
+    }
+  | {
+      id: number;
       kind: "Link";
       x: number;
       y: number;
@@ -378,7 +392,7 @@ type CanvasSearchResult = {
   key: string;
   itemId: string;
   itemType: "image" | "shape";
-  category: "Image" | "Video" | "Link" | "Shape";
+  category: "Image" | "Video" | "Link" | "Shape" | "Frame";
   title: string;
   detail: string;
   searchableText: string;
@@ -443,6 +457,18 @@ function getCanvasItemKeys(
     ...shapes.map((shape) => `shape:${shape.id}`),
     ...images.map((image) => `image:${image.id}`),
   ];
+}
+
+function getCanvasFrameBounds(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+): CanvasFrameBounds {
+  return {
+    x: (start.x + end.x) / 2,
+    y: (start.y + end.y) / 2,
+    width: Math.round(Math.abs(end.x - start.x)),
+    height: Math.round(Math.abs(end.y - start.y)),
+  };
 }
 
 function normalizeCanvasItemOrder(
@@ -527,7 +553,21 @@ type CanvasDrag = {
   | { kind: "pan"; panX: number; panY: number }
   | { kind: "shape"; shapeId: number; shapeX: number; shapeY: number }
   | { kind: "image"; imageId: string; imageX: number; imageY: number }
+  | { kind: "frame"; startPosition: { x: number; y: number } }
 );
+
+type CanvasFrameBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+type CanvasContextMenu = {
+  left: number;
+  top: number;
+  position: { x: number; y: number };
+};
 
 function isProjectId(value: string | null): value is string {
   return Boolean(
@@ -560,14 +600,141 @@ function isCanvasVideoType(mimeType: string) {
   return mimeType.startsWith("video/");
 }
 
+function waitForVisibleCanvasMedia(
+  canvasWorld: HTMLDivElement | null,
+  canvasViewport: HTMLDivElement | null,
+  onMediaError: () => void,
+  onMediaProgress: (completed: number, total: number) => void,
+): Promise<void> {
+  if (!canvasWorld || !canvasViewport) {
+    onMediaProgress(0, 0);
+    return Promise.resolve();
+  }
+
+  const viewportBounds = canvasViewport.getBoundingClientRect();
+  const visibleMedia = Array.from(
+    canvasWorld.querySelectorAll<HTMLImageElement | HTMLVideoElement>(
+      "img, video",
+    ),
+  ).filter((media) => {
+    const bounds = media.getBoundingClientRect();
+    if (bounds.width === 0 || bounds.height === 0) {
+      return (
+        bounds.left >= viewportBounds.left &&
+        bounds.left <= viewportBounds.right &&
+        bounds.top >= viewportBounds.top &&
+        bounds.top <= viewportBounds.bottom
+      );
+    }
+
+    return (
+      bounds.right > viewportBounds.left &&
+      bounds.left < viewportBounds.right &&
+      bounds.bottom > viewportBounds.top &&
+      bounds.top < viewportBounds.bottom
+    );
+  });
+
+  const mediaReadyPromises = visibleMedia.map((media) => {
+    if (media instanceof HTMLImageElement) {
+      return new Promise<void>((resolve) => {
+        if (media.complete) {
+          if (media.naturalWidth === 0) onMediaError();
+          resolve();
+          return;
+        }
+
+        const cleanup = () => {
+          media.removeEventListener("load", handleLoad);
+          media.removeEventListener("error", handleError);
+        };
+        const handleLoad = () => {
+          cleanup();
+          resolve();
+        };
+        const handleError = () => {
+          cleanup();
+          onMediaError();
+          resolve();
+        };
+        media.addEventListener("load", handleLoad);
+        media.addEventListener("error", handleError);
+        media.loading = "eager";
+        if (media.complete) {
+          cleanup();
+          if (media.naturalWidth === 0) onMediaError();
+          resolve();
+        }
+      }).then(async () => {
+        if (media.naturalWidth > 0) {
+          await media.decode().catch(() => onMediaError());
+        }
+      });
+    }
+
+    return new Promise<void>((resolve) => {
+      if (media.error) {
+        onMediaError();
+        resolve();
+        return;
+      }
+
+      if (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        resolve();
+        return;
+      }
+
+      const cleanup = () => {
+        media.removeEventListener("loadeddata", handleReady);
+        media.removeEventListener("error", handleError);
+        media.removeEventListener("abort", handleAbort);
+      };
+      const handleReady = () => {
+        cleanup();
+        resolve();
+      };
+      const handleError = () => {
+        cleanup();
+        onMediaError();
+        resolve();
+      };
+      const handleAbort = () => {
+        cleanup();
+        onMediaError();
+        resolve();
+      };
+      media.addEventListener("loadeddata", handleReady);
+      media.addEventListener("error", handleError);
+      media.addEventListener("abort", handleAbort);
+      media.preload = "auto";
+      if (media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) handleReady();
+    });
+  });
+
+  if (visibleMedia.length === 0) onMediaProgress(0, 0);
+
+  let completedMedia = 0;
+  return Promise.all(
+    mediaReadyPromises.map((promise) =>
+      promise.then(() => {
+        completedMedia += 1;
+        onMediaProgress(completedMedia, visibleMedia.length);
+      }),
+    ),
+  ).then(() => undefined);
+}
+
 function getCanvasClipboardUrl(clipboardData: DataTransfer) {
-  const plainText = clipboardData.getData("text/plain").trim();
-  const plainUrl = plainText
-    .match(/https?:\/\/[^\s"'<>]+/i)?.[0]
-    ?.replace(/[),.;!?]+$/, "");
+  return getCanvasClipboardUrlFromContent(
+    clipboardData.getData("text/plain"),
+    clipboardData.getData("text/html"),
+  );
+}
+
+function getCanvasClipboardUrlFromContent(plainText: string, html = "") {
+  const plainUrl = getCanvasClipboardUrlFromText(plainText);
   if (plainUrl) return plainUrl;
 
-  const html = clipboardData.getData("text/html");
   if (!html) return null;
 
   const href = new DOMParser()
@@ -575,6 +742,34 @@ function getCanvasClipboardUrl(clipboardData: DataTransfer) {
     .querySelector("a[href]")
     ?.getAttribute("href");
   return href && /^https?:\/\//i.test(href) ? href : null;
+}
+
+async function readCanvasClipboardUrl() {
+  const clipboard = navigator.clipboard;
+  if (!clipboard) throw new Error("Clipboard access is unavailable.");
+
+  if (typeof clipboard.read === "function") {
+    const items = await clipboard.read();
+    for (const item of items) {
+      const plainText = item.types.includes("text/plain")
+        ? await (await item.getType("text/plain")).text()
+        : "";
+      const html = item.types.includes("text/html")
+        ? await (await item.getType("text/html")).text()
+        : "";
+      const url = getCanvasClipboardUrlFromContent(plainText, html);
+      if (url) return url;
+    }
+    return null;
+  }
+
+  return getCanvasClipboardUrlFromText(await clipboard.readText());
+}
+
+function getCanvasClipboardUrlFromText(value: string) {
+  return value
+    .match(/https?:\/\/[^\s"'<>]+/i)?.[0]
+    ?.replace(/[),.;!?]+$/, "");
 }
 
 function parseCanvasHttpsUrl(value: string) {
@@ -1470,7 +1665,11 @@ const commands = [
 
 function CanvasPage({ projectId }: { projectId: string | null }) {
   const router = useRouter();
-  const { showProjectTransition } = useProjectTransition();
+  const {
+    continueProjectTransition,
+    showProjectTransition,
+    updateProjectTransitionProgress,
+  } = useProjectTransition();
   const { sidebarOpen, setSidebarOpen } = useSidebarPreference();
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1478,6 +1677,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [activeTool, setActiveTool] = useState("Select");
+  const [frameDrawPreview, setFrameDrawPreview] =
+    useState<CanvasFrameBounds | null>(null);
   const [selectedShape, setSelectedShape] = useState<CanvasShapeKind>("Square");
   const [canvasShapes, setCanvasShapes] = useState<CanvasShape[]>([]);
   const [canvasImages, setCanvasImagesState] = useState<CanvasImage[]>([]);
@@ -1550,6 +1751,17 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           detail: shape.url,
           searchableText: `${title} ${originalTitle} ${shape.url} link`,
         });
+      } else if (shape.kind === "Frame") {
+        const title = canvasItemNames[key] ?? shape.name;
+        results.push({
+          key,
+          itemId: String(shape.id),
+          itemType: "shape",
+          category: "Frame",
+          title,
+          detail: `${shape.width} × ${shape.height}`,
+          searchableText: `${title} ${shape.width} ${shape.height} frame`,
+        });
       } else {
         const title = canvasItemNames[key] ?? shape.kind;
         results.push({
@@ -1576,6 +1788,20 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           left.title.localeCompare(right.title),
       );
   }, [canvasImages, canvasItemNames, canvasItemOrder, canvasShapes]);
+  const selectedCanvasFrame = useMemo<FrameSettings | null>(() => {
+    if (!selectedCanvasItem?.startsWith("shape:")) return null;
+    const shapeId = Number(selectedCanvasItem.slice("shape:".length));
+    const frame = canvasShapes.find(
+      (shape) => shape.id === shapeId && shape.kind === "Frame",
+    );
+    if (!frame || frame.kind !== "Frame") return null;
+
+    return {
+      width: frame.width,
+      height: frame.height,
+      fill: frame.fill ?? "#ffffff",
+    };
+  }, [canvasShapes, selectedCanvasItem]);
   const canvasSearchResults = useMemo(() => {
     const terms = normalizeCanvasSearchText(searchQuery)
       .trim()
@@ -1596,6 +1822,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   >(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [canvasError, setCanvasError] = useState<string | null>(null);
+  const [canvasContextMenu, setCanvasContextMenu] =
+    useState<CanvasContextMenu | null>(null);
   const [canvasEditableProjectId, setCanvasEditableProjectId] = useState<
     string | null
   >(null);
@@ -1672,6 +1900,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const canvasStateRetryDelayRef = useRef(0);
   const canvasAccessTokenRef = useRef<string | null>(null);
   const [canvasReloadKey, setCanvasReloadKey] = useState(0);
+  const canvasLoadKey = isProjectId(projectId)
+    ? `${projectId}:${canvasReloadKey}`
+    : null;
+  const [canvasStateReadyKey, setCanvasStateReadyKey] = useState<string | null>(
+    null,
+  );
+  const [canvasImagesReadyKey, setCanvasImagesReadyKey] = useState<
+    string | null
+  >(null);
   const canvasStateSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -1680,6 +1917,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     new Map<string, Promise<CanvasMediaFingerprint>>(),
   );
   const canvasMessageDismissRef = useRef<HTMLButtonElement>(null);
+  const canvasContextMenuRef = useRef<HTMLDivElement>(null);
   const canvasDragRef = useRef<CanvasDrag | null>(null);
   const deletingCanvasImageIdsRef = useRef(new Set<string>());
   const [isPanning, setIsPanning] = useState(false);
@@ -2273,6 +2511,19 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         return;
       }
 
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "f"
+      ) {
+        event.preventDefault();
+        setActiveTool("Frame");
+        setShapePickerOpen(false);
+        setCommandMenuOpen(false);
+        return;
+      }
+
       if (!event.metaKey && !event.ctrlKey && event.shiftKey) {
         const key = event.key.toLowerCase();
         if (key === "c" || event.code === "KeyC") {
@@ -2432,6 +2683,39 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     );
   }
 
+  function updateSelectedCanvasFrame(update: FrameSettingsUpdate) {
+    if (
+      applyingCanvasHistoryRef.current ||
+      !selectedCanvasItem?.startsWith("shape:")
+    ) {
+      return;
+    }
+    const shapeId = Number(selectedCanvasItem.slice("shape:".length));
+    const selectedFrame = canvasStateRef.current.shapes.find(
+      (shape) => shape.id === shapeId && shape.kind === "Frame",
+    );
+    if (!selectedFrame || selectedFrame.kind !== "Frame") return;
+
+    if (
+      (update.width === undefined || update.width === selectedFrame.width) &&
+      (update.height === undefined || update.height === selectedFrame.height) &&
+      (update.fill === undefined ||
+        update.fill === (selectedFrame.fill ?? "#ffffff"))
+    ) {
+      return;
+    }
+
+    const before = getCanvasSnapshot();
+    updateCanvasShapes((shapesOnCanvas) =>
+      shapesOnCanvas.map((shape) =>
+        shape.id === selectedFrame.id && shape.kind === "Frame"
+          ? { ...shape, ...update }
+          : shape,
+      ),
+    );
+    recordCanvasHistory(before, getCanvasSnapshot());
+  }
+
   function getDraggedPosition(
     drag: Extract<CanvasDrag, { kind: "shape" | "image" }>,
     clientX: number,
@@ -2447,10 +2731,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (applyingCanvasHistoryRef.current || isImportingLink) return;
-    if (activeTool === "Shape") return;
     if (!event.isPrimary || event.button !== 0) return;
 
     const eventTarget = event.target instanceof Element ? event.target : null;
+    if (eventTarget?.closest("[data-canvas-context-menu]")) return;
+    setCanvasContextMenu(null);
+    if (activeTool === "Shape") return;
     if (eventTarget?.closest("[data-canvas-text-editor]")) return;
     const linkAnchor = eventTarget?.closest<HTMLElement>(
       "[data-canvas-link-anchor]",
@@ -2468,6 +2754,28 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
+
+    if (activeTool === "Frame") {
+      const startPosition = getCanvasPosition(event.clientX, event.clientY);
+      if (!startPosition) return;
+
+      event.currentTarget.setPointerCapture(event.pointerId);
+      canvasDragRef.current = {
+        kind: "frame",
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startPosition,
+      };
+      setSelectedCanvasItem(null);
+      setFrameDrawPreview({
+        x: startPosition.x,
+        y: startPosition.y,
+        width: 0,
+        height: 0,
+      });
+      return;
+    }
 
     if (activeTool === "Erase") {
       const shapeElement = eventTarget?.closest<HTMLElement>(
@@ -2561,6 +2869,37 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     setIsPanning(true);
   }
 
+  function handleCanvasContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    const eventTarget = event.target instanceof Element ? event.target : null;
+    if (
+      eventTarget?.closest(
+        "[data-canvas-image-id], [data-canvas-shape-id], [data-canvas-text-editor]",
+      )
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const position = getCanvasPosition(event.clientX, event.clientY);
+    if (!position) return;
+
+    const menuWidth = 144;
+    const menuHeight = 44;
+    const gutter = 8;
+    setCanvasContextMenu({
+      left: Math.max(
+        gutter,
+        Math.min(event.clientX - bounds.left, bounds.width - menuWidth - gutter),
+      ),
+      top: Math.max(
+        gutter,
+        Math.min(event.clientY - bounds.top, bounds.height - menuHeight - gutter),
+      ),
+      position,
+    });
+  }
+
   function handleCanvasClick(event: ReactMouseEvent<HTMLDivElement>) {
     if (applyingCanvasHistoryRef.current || isImportingLink) return;
     if (activeTool !== "Shape") return;
@@ -2593,6 +2932,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   function handleCanvasPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = canvasDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+
+    if (drag.kind === "frame") {
+      const endPosition = getCanvasPosition(event.clientX, event.clientY);
+      if (!endPosition) return;
+      setFrameDrawPreview(
+        getCanvasFrameBounds(drag.startPosition, endPosition),
+      );
+      return;
+    }
 
     if (drag.kind === "pan") {
       setCanvasPan(
@@ -2633,7 +2981,29 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       canvasElement.releasePointerCapture(pointerId);
     }
 
-    if (drag.kind === "shape") {
+    if (drag.kind === "frame") {
+      setFrameDrawPreview(null);
+      if (event.type === "pointercancel") return;
+
+      const endPosition = getCanvasPosition(event.clientX, event.clientY);
+      if (!endPosition) return;
+      const bounds = getCanvasFrameBounds(drag.startPosition, endPosition);
+      if (bounds.width < 1 || bounds.height < 1) return;
+
+      const before = getCanvasSnapshot();
+      const id = canvasShapeIdRef.current++;
+      const newFrame: CanvasShape = {
+        id,
+        kind: "Frame",
+        name: "Frame",
+        fill: "#ffffff",
+        ...bounds,
+      };
+      updateCanvasShapes((shapesOnCanvas) => [...shapesOnCanvas, newFrame]);
+      recordCanvasHistory(before, getCanvasSnapshot());
+      setSelectedCanvasItem(`shape:${id}`);
+      setActiveTool("Select");
+    } else if (drag.kind === "shape") {
       const position = getDraggedPosition(drag, event.clientX, event.clientY);
       if (position.x !== drag.shapeX || position.y !== drag.shapeY) {
         const after = getCanvasSnapshot();
@@ -4078,6 +4448,29 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     handleCanvasUrlPaste(pastedUrl);
   }
 
+  async function handleCanvasContextPaste() {
+    const position = canvasContextMenu?.position;
+    setCanvasContextMenu(null);
+    if (!position) return;
+
+    setCanvasError(null);
+    try {
+      const pastedUrl = await readCanvasClipboardUrl();
+      if (!pastedUrl) {
+        setCanvasError("Copy a supported media or page URL before pasting.");
+        return;
+      }
+
+      handleCanvasUrlPaste(pastedUrl, position);
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? error.message
+          : "The clipboard could not be read.";
+      setCanvasError(`Could not read the clipboard. ${detail}`);
+    }
+  }
+
   function handleCanvasUrlPaste(
     value: string,
     position?: { x: number; y: number },
@@ -4127,6 +4520,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       (target.isContentEditable ||
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
     if (isEditingText) return;
+
+    if (key === "escape" && canvasContextMenu) {
+      event.preventDefault();
+      setCanvasContextMenu(null);
+      return;
+    }
 
     if (
       (event.metaKey || event.ctrlKey) &&
@@ -4193,6 +4592,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }));
     const handlePointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Node)) return;
+      if (
+        canvasContextMenuRef.current &&
+        !canvasContextMenuRef.current.contains(event.target)
+      ) {
+        setCanvasContextMenu(null);
+      }
 
       const sidebar = document.getElementById("canvas-sidebar");
       const settingsSidebar = document.getElementById(
@@ -4423,6 +4828,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           canvasStateLoadedRef.current = true;
           canvasCanSaveRef.current = canSave;
           setCanvasEditableProjectId(canSave ? canvasProjectId : null);
+          setCanvasStateReadyKey(`${canvasProjectId}:${canvasReloadKey}`);
           if (canSave) sweepOrphanedCanvasMedia(canvasProjectId);
         }
       }
@@ -4552,7 +4958,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         ).length;
 
         if (active) {
-          canvasImagesLoadedRef.current = true;
           setCanvasImages(hydratedImages);
           if (unavailableCount > 0) {
             console.error("Could not prepare some image previews:", signingErrors);
@@ -4571,6 +4976,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         if (active) {
           setCanvasError(getCanvasImageErrorMessage(error));
         }
+      } finally {
+        if (active) {
+          canvasImagesLoadedRef.current = true;
+          setCanvasImagesReadyKey(`${canvasProjectId}:${canvasReloadKey}`);
+        }
       }
     }
 
@@ -4579,6 +4989,69 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       active = false;
     };
   }, [projectId, canvasReloadKey, setCanvasImages]);
+
+  useEffect(() => {
+    if (!canvasLoadKey) return;
+
+    const stateProgress =
+      canvasStateReadyKey === canvasLoadKey ? 33 : 0;
+    const imagesProgress =
+      canvasImagesReadyKey === canvasLoadKey ? 33 : 0;
+    updateProjectTransitionProgress(stateProgress + imagesProgress);
+  }, [
+    canvasImagesReadyKey,
+    canvasLoadKey,
+    canvasStateReadyKey,
+    updateProjectTransitionProgress,
+  ]);
+
+  useEffect(() => {
+    if (
+      !canvasLoadKey ||
+      canvasStateReadyKey !== canvasLoadKey ||
+      canvasImagesReadyKey !== canvasLoadKey
+    ) {
+      return;
+    }
+
+    let active = true;
+    void waitForVisibleCanvasMedia(
+      canvasWorldRef.current,
+      canvasRef.current,
+      () => {
+        if (active) {
+          setCanvasError("Some canvas media previews could not be loaded.");
+        }
+      },
+      (completed, total) => {
+        if (!active) return;
+        const progress =
+          total === 0 ? 100 : 66 + (completed / total) * 34;
+        updateProjectTransitionProgress(progress);
+      },
+    )
+      .then(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => resolve()),
+            );
+          }),
+      )
+      .then(() => {
+        if (active) continueProjectTransition();
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    canvasImagesReadyKey,
+    canvasLoadKey,
+    canvasStateReadyKey,
+    continueProjectTransition,
+    updateProjectTransitionProgress,
+  ]);
 
   useEffect(() => {
     const canvasWorld = canvasWorldRef.current;
@@ -4608,15 +5081,18 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         ref={canvasRef}
         role="application"
         aria-label={
-          activeTool === "Shape"
-            ? `Canvas. Click to place a ${selectedShape.toLowerCase()}.`
-            : "Canvas. Drop image files or drag pictures from Dribbble, Unsplash, ArtStation, and Are.na. Paste supported page URLs to import media. Drag empty space to pan."
+          activeTool === "Frame"
+            ? "Canvas. Drag to draw a frame."
+            : activeTool === "Shape"
+              ? `Canvas. Click to place a ${selectedShape.toLowerCase()}.`
+              : "Canvas. Drop image files or drag pictures from Dribbble, Unsplash, ArtStation, and Are.na. Paste supported page URLs to import media. Drag empty space to pan."
         }
         tabIndex={0}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={finishCanvasPan}
         onClick={handleCanvasClick}
+        onContextMenu={handleCanvasContextMenu}
         onDragOver={handleCanvasDragOver}
         onDragLeave={handleCanvasDragLeave}
         onDrop={handleCanvasDrop}
@@ -4626,10 +5102,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           canvasDragRef.current = null;
           setIsPanning(false);
           setMovingCanvasItem(null);
+          setFrameDrawPreview(null);
         }}
         onKeyDown={handleCanvasKeyDown}
         className={`absolute inset-0 z-0 touch-none select-none overflow-hidden outline-none ${
-          activeTool === "Shape"
+          activeTool === "Shape" || activeTool === "Frame"
             ? "cursor-crosshair"
             : isPanning || movingCanvasItem !== null
               ? "cursor-grabbing"
@@ -4653,13 +5130,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           {canvasShapes.map((shape) => {
             const { id, x, y } = shape;
             const shapeClasses = `pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 ${
-              activeTool === "Erase"
-                ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
-                : movingCanvasItem === `shape:${id}`
-                  ? "cursor-grabbing"
-                  : selectedCanvasItem === `shape:${id}`
-                    ? "cursor-move ring-2 ring-sky-500"
-                    : "cursor-move"
+              activeTool === "Frame"
+                ? "cursor-crosshair"
+                : activeTool === "Erase"
+                  ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
+                  : movingCanvasItem === `shape:${id}`
+                    ? "cursor-grabbing"
+                    : selectedCanvasItem === `shape:${id}`
+                      ? "cursor-move ring-2 ring-sky-500"
+                      : "cursor-move"
             }`;
             const positionStyle = {
               left: `calc(50% + ${x}px)`,
@@ -4720,6 +5199,28 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               );
             }
 
+            if (shape.kind === "Frame") {
+              return (
+                <div
+                  key={id}
+                  data-canvas-shape-id={id}
+                  role="group"
+                  aria-label={`${shape.name} frame, ${shape.width} by ${shape.height}`}
+                  className={`${shapeClasses} box-border border border-zinc-300 bg-white text-zinc-500 shadow-sm dark:border-zinc-600`}
+                  style={{
+                    ...positionStyle,
+                    width: shape.width,
+                    height: shape.height,
+                    backgroundColor: shape.fill ?? "#ffffff",
+                  }}
+                >
+                  <div className="pointer-events-none absolute left-0 top-0 -translate-y-full pb-1 text-[10px] font-medium text-zinc-400">
+                    {shape.name} · {shape.width} × {shape.height}
+                  </div>
+                </div>
+              );
+            }
+
             return (
               <div
                 key={id}
@@ -4767,13 +5268,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               role="group"
               aria-label={`Image ${image.fileName}`}
               className={`pointer-events-auto absolute w-fit -translate-x-1/2 -translate-y-1/2 ${
-                activeTool === "Erase"
-                  ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
-                  : movingCanvasItem === `image:${image.id}`
-                    ? "cursor-grabbing"
-                    : selectedCanvasItem === `image:${image.id}`
-                      ? "cursor-move ring-2 ring-sky-500"
-                      : "cursor-move"
+                activeTool === "Frame"
+                  ? "cursor-crosshair"
+                  : activeTool === "Erase"
+                    ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
+                    : movingCanvasItem === `image:${image.id}`
+                      ? "cursor-grabbing"
+                      : selectedCanvasItem === `image:${image.id}`
+                        ? "cursor-move ring-2 ring-sky-500"
+                        : "cursor-move"
               }`}
               style={{
                 left: `calc(50% + ${image.x}px)`,
@@ -4855,6 +5358,18 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               </span>
             </div>
           ))}
+          {frameDrawPreview && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 border-2 border-dashed border-sky-500 bg-sky-500/5"
+              style={{
+                left: `calc(50% + ${frameDrawPreview.x}px)`,
+                top: `calc(50% + ${frameDrawPreview.y}px)`,
+                width: frameDrawPreview.width,
+                height: frameDrawPreview.height,
+              }}
+            />
+          )}
         </div>
         {isDraggingFiles && (
           <div
@@ -4866,6 +5381,34 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           visible={canvasRulersVisible}
           labelsVisible={canvasRulerLabelsVisible}
         />
+        {canvasContextMenu && (
+          <div
+            ref={canvasContextMenuRef}
+            data-canvas-context-menu
+            role="menu"
+            aria-label="Canvas context menu"
+            onClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.preventDefault()}
+            className="absolute z-50 w-36 rounded-lg border border-black/10 bg-white p-1 text-black shadow-xl"
+            style={{
+              left: canvasContextMenu.left,
+              top: canvasContextMenu.top,
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleCanvasContextPaste()}
+              autoFocus
+              className="flex h-7 w-full items-center justify-between rounded-md px-2 text-left text-xs font-semibold transition-colors hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"
+            >
+              <span>Paste</span>
+              <span className="text-xs flex gap-1 items-center font-semibold mute"> 
+                <Command size={12} className="stroke-[3px]" /> V
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {(canvasError ||
@@ -5474,6 +6017,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         onSelectSearchResult={focusCanvasSearchResult}
         onRenameFolder={renameCanvasFolder}
         onRenameLayer={renameCanvasLayer}
+        selectedFrame={selectedCanvasFrame}
+        onUpdateFrame={updateSelectedCanvasFrame}
       />
 
       <div

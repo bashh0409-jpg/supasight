@@ -15,7 +15,15 @@ export type ChangeDecision = "allowed" | "rejected" | "reviewing" | null;
 
 export type SidebarSearchResult = {
   key: string;
-  category: "Image" | "Video" | "Link" | "Shape";
+  category: "Image" | "Video" | "Link" | "Shape" | "Frame";
   title: string;
   detail: string;
 };
+
+export type FrameSettings = {
+  width: number;
+  height: number;
+  fill: string;
+};
+
+export type FrameSettingsUpdate = Partial<FrameSettings>;

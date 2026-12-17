@@ -5,6 +5,7 @@ import LocomotiveScroll from "locomotive-scroll";
 import "locomotive-scroll/dist/locomotive-scroll.css";
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
+import FitText from "./components/FitText";
 
 export default function Home() {
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -43,14 +44,21 @@ export default function Home() {
     <div data-scroll-container>
       <Navbar />
       <div ref={sceneRef} className="h-[300vh] bg-black">
-        <div className="sticky top-0 h-screen overflow-hidden">
+        <div className="sticky mx-auto w-full top-0 h-screen overflow-hidden">
           <div
             ref={skyRef}
-            className="absolute inset-x-0 top-0 h-[260vh] will-change-transform bg-[linear-gradient(#0000_40vh,#1a065099_60vh,#1c1c9ce6_73vh,#3560d8_84vh,#8fbcf5_94vh,#dcecff_104vh,#fff_122vh)]"
+            className="absolute text-center inset-x-0 top-0 h-[260vh] will-change-transform bg-[linear-gradient(#0000_40vh,#1a065099_60vh,#1c1c9ce6_73vh,#3560d8_84vh,#8fbcf5_94vh,#dcecff_104vh,#fff_122vh)]"
             data-scroll
           />
+
+          <FitText
+            className="font-semibold mx-auto w-full"
+          >
+            IMAGERY
+          </FitText>
         </div>
       </div>
+
       <Footer />
     </div>
   );

@@ -7,14 +7,14 @@ import LayersSearch from "./sidebar/LayersSearch";
 import PromptSuggestions from "./sidebar/PromptSuggestions";
 import PromptComposer from "./sidebar/PromptComposer";
 import StylesPanel from "./sidebar/styles/StylesPanel";
-import SelectField from "./sidebar/styles/controls/SelectField";
-import StyleField from "./sidebar/styles/controls/StyleField";
-import StyleSection from "./sidebar/styles/StyleSection";
+import ExportPanel from "./sidebar/ExportPanel";
 import { useAttachments } from "./sidebar/useAttachments";
 import { usePromptPlaceholder } from "./sidebar/usePromptPlaceholder";
 import type {
   ChangeDecision,
   ConversationMessage,
+  FrameSettings,
+  FrameSettingsUpdate,
   SidebarSearchResult,
 } from "./sidebar/types";
 import { X } from "lucide-react";
@@ -32,25 +32,11 @@ type SidebarProps = {
   onSelectSearchResult: (key: string) => void;
   onRenameFolder: (name: string) => void;
   onRenameLayer: (key: string, name: string) => void;
+  selectedFrame: FrameSettings | null;
+  onUpdateFrame: (update: FrameSettingsUpdate) => void;
 };
 
 type SidebarTab = "agent" | "layers" | "export" | "styles";
-
-const EXPORT_SCALES = [".5x", "1x", "1.5x", "2x", "3x", "4x"].map(
-  (scale) => ({ value: scale, label: scale }),
-);
-const EXPORT_ORGANIZATIONS = [
-  { value: "suffix", label: "Suffix" },
-  { value: "folder", label: "Folder" },
-];
-const EXPORT_COLOR_PROFILES = [
-  { value: "srgb", label: "sRGB" },
-  { value: "p3", label: "P3" },
-];
-const EXPORT_FORMATS = ["png", "jpg", "svg"].map((format) => ({
-  value: format,
-  label: format.toUpperCase(),
-}));
 
 export default function Sidebar({
   isOpen,
@@ -65,6 +51,8 @@ export default function Sidebar({
   onSelectSearchResult,
   onRenameFolder,
   onRenameLayer,
+  selectedFrame,
+  onUpdateFrame,
 }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
   const [prompt, setPrompt] = useState("");
@@ -72,18 +60,6 @@ export default function Sidebar({
   const [isGenerating, setIsGenerating] = useState(false);
   const [changeDecision, setChangeDecision] = useState<ChangeDecision>(null);
   const [isBlankPanelOpen, setIsBlankPanelOpen] = useState(false);
-  const [exportScale, setExportScale] = useState("1x");
-  const [exportOrganization, setExportOrganization] = useState("suffix");
-  const [exportColorProfile, setExportColorProfile] = useState("srgb");
-  const [exportFormat, setExportFormat] = useState("png");
-  const [exportFileKey, setExportFileKey] = useState("");
-  const exportFileOptions = [
-    {
-      value: "",
-      label: layerItems.length > 0 ? "Select file" : "No files available",
-    },
-    ...layerItems.map((item) => ({ value: item.key, label: item.title })),
-  ];
 
   const responseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -234,64 +210,20 @@ export default function Sidebar({
           ))}
 
         {/* Styles */}
-        {activeTab === "styles" && <StylesPanel />}
+        {activeTab === "styles" && (
+          <StylesPanel
+            selectedFrame={selectedFrame}
+            onUpdateFrame={onUpdateFrame}
+          />
+        )}
 
         {/* Export */}
         {activeTab === "export" && (
-          <div className="flex flex-1 flex-col overflow-y-auto px-2 py-1 text-[10px] font-semibold">
-            <StyleSection title="">
-              <StyleField label="Select file">
-                <div className="w-34">
-                  <SelectField
-                    label="Select file"
-                    value={exportFileKey}
-                    options={exportFileOptions}
-                    onChange={setExportFileKey}
-                    disabled={layerItems.length === 0}
-                  />
-                </div>
-              </StyleField>
-              <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
-                <div className="flex w-34 flex-col gap-2">
-                  <span className="pt-1 text-[10px] font-semibold text-white/60">
-                    Configure
-                  </span>
-                </div>
-                <div className="grid min-w-0 grid-cols-2 gap-2">
-                  <SelectField
-                    label="Export organization"
-                    value={exportOrganization}
-                    options={EXPORT_ORGANIZATIONS}
-                    onChange={setExportOrganization}
-                  />
-                  <SelectField
-                    label="Export scale"
-                    value={exportScale}
-                    options={EXPORT_SCALES}
-                    onChange={setExportScale}
-                  />
-                  <SelectField
-                    label="Export color profile"
-                    value={exportColorProfile}
-                    options={EXPORT_COLOR_PROFILES}
-                    onChange={setExportColorProfile}
-                  />
-                  <SelectField
-                    label="Export format"
-                    value={exportFormat}
-                    options={EXPORT_FORMATS}
-                    onChange={setExportFormat}
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                className="h-7 w-full rounded bg-white/10 font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
-              >
-                Export
-              </button>
-            </StyleSection>
-          </div>
+          <ExportPanel
+            key={selectedLayerKey ?? "no-selection"}
+            layerItems={layerItems}
+            selectedLayerKey={selectedLayerKey}
+          />
         )}
 
         {/* Layers */}

@@ -107,6 +107,7 @@ async function ProjectsContent({
       "id, user_id, title, last_viewed_at, is_pinned, archived_at, project_shares(project_id)",
     )
     .or(`user_id.eq.${userId},project_shares.not.is.null`)
+    .order("last_viewed_at", { ascending: false, nullsFirst: false })
     .order("is_pinned", { ascending: false })
     .order("created_at", { ascending: false });
 

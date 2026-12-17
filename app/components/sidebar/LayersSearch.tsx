@@ -11,7 +11,7 @@ import {
   Film,
   Globe,
   Image as ImageIcon,
-  Scan,
+  RectangleHorizontal,
   Search,
   X,
 } from "lucide-react";
@@ -19,10 +19,10 @@ import SidebarFlyout from "./SidebarFlyout";
 import type { SidebarSearchResult } from "./types";
 import { VscBrowser } from "react-icons/vsc";
 
-type LayerFilter = "all" | "Image" | "Link" | "Video";
+type LayerFilter = "all" | "Image" | "Link" | "Video" | "Frame";
 
 const FILTERS: {
-  id: LayerFilter | "Frame" | "Text";
+  id: LayerFilter | "Text";
   label: string;
 }[] = [
   { id: "all", label: "All" },
@@ -43,7 +43,7 @@ function LayerIcon({ category }: { category: SidebarSearchResult["category"] }) 
   if (category === "Image") {
     return <ImageIcon aria-hidden="true" size={13} className="shrink-0" />;
   }
-  return <Scan aria-hidden="true" size={13} className="shrink-0" />;
+  return <RectangleHorizontal aria-hidden="true" size={13} className="shrink-0" />;
 }
 
 export default function LayersSearch({

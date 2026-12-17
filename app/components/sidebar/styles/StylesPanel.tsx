@@ -2,8 +2,16 @@
 
 import { useState } from "react";
 import TypographySection from "./typography/TypographySection";
+import LayoutPanel from "../LayoutPanel";
+import type { FrameSettings, FrameSettingsUpdate } from "../types";
 
-export default function StylesPanel() {
+export default function StylesPanel({
+  selectedFrame,
+  onUpdateFrame,
+}: {
+  selectedFrame: FrameSettings | null;
+  onUpdateFrame: (update: FrameSettingsUpdate) => void;
+}) {
   const [isScrolled, setIsScrolled] = useState(false);
 
   return (
@@ -12,7 +20,13 @@ export default function StylesPanel() {
         className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[10px] font-semibold"
         onScroll={(event) => setIsScrolled(event.currentTarget.scrollTop > 0)}
       >
-        <TypographySection />
+        <div className="flex flex-col gap-4">
+          <TypographySection />
+          <LayoutPanel
+            selectedFrame={selectedFrame}
+            onUpdateFrame={onUpdateFrame}
+          />
+        </div>
       </div>
       <div
         aria-hidden="true"

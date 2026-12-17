@@ -111,7 +111,9 @@ function readCobaltBody(
       size += buffer.byteLength;
       if (size > maxBytes) {
         response.destroy();
-        reject(new MediaResolveError("The Cobalt response was too large.", 413));
+        reject(
+          new MediaResolveError("The Cobalt response was too large.", 413),
+        );
       } else {
         chunks.push(buffer);
       }
@@ -140,15 +142,8 @@ function itemFromCobalt(
 ): ResolvedMediaItem | null {
   if (!/^https?:\/\//i.test(url)) return null;
   const kind =
-    type === "video"
-      ? "video"
-      : type === "gif"
-        ? "gif"
-        : guessKindFromUrl(url);
-  const enlarged = enlargeMediaUrl(
-    url,
-    kind === "gif" ? "image" : kind,
-  );
+    type === "video" ? "video" : type === "gif" ? "gif" : guessKindFromUrl(url);
+  const enlarged = enlargeMediaUrl(url, kind === "gif" ? "image" : kind);
   return {
     url: enlarged,
     kind,
@@ -176,11 +171,12 @@ export async function resolveWithCobalt(
   const payload = Buffer.from(
     JSON.stringify({
       url: sourceUrl.href,
-      videoQuality: "max",
+      videoQuality: "720",
       filenameStyle: "basic",
       downloadMode: "auto",
     }),
   );
+  const start = Date.now();
   const rawResponse = await requestCobalt(
     endpoint,
     "POST",
@@ -193,6 +189,7 @@ export async function resolveWithCobalt(
     activeSignal,
     payload,
   );
+  console.log(`[cobalt] resolve took ${Date.now() - start} ms`);
   const status = rawResponse.statusCode ?? 0;
   const responseText = (
     await readCobaltBody(rawResponse, activeSignal, 2 * 1024 * 1024)
@@ -217,9 +214,7 @@ export async function resolveWithCobalt(
   if (response.status === "picker" && Array.isArray(response.picker)) {
     const items = response.picker
       .map((entry) =>
-        entry.url
-          ? itemFromCobalt(entry.url, entry.type)
-          : null,
+        entry.url ? itemFromCobalt(entry.url, entry.type) : null,
       )
       .filter((item): item is ResolvedMediaItem => item !== null);
     if (items.length > 0) return items;
@@ -260,9 +255,13 @@ export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
     throw new MediaResolveError("Enter a valid Cobalt media URL.", 400);
   }
   if (!endpoint || !sameCobaltOrigin(url, endpoint)) {
-    throw new MediaResolveError("That file is not from the configured Cobalt instance.", 400);
+    throw new MediaResolveError(
+      "That file is not from the configured Cobalt instance.",
+      400,
+    );
   }
 
+  const start = Date.now();
   const response = await requestCobalt(
     url,
     "GET",
@@ -273,6 +272,7 @@ export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
     },
     signal,
   );
+  console.log(`[cobalt] first response after ${Date.now() - start} ms`);
   const status = response.statusCode ?? 0;
   if (status !== 200) {
     response.destroy();
@@ -286,14 +286,24 @@ export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
     .toLowerCase();
   if (!mimeType || !COBALT_MEDIA_TYPES.has(mimeType)) {
     response.destroy();
-    throw new MediaResolveError("Cobalt did not return a supported image or video.", 422);
+    throw new MediaResolveError(
+      "Cobalt did not return a supported image or video.",
+      422,
+    );
   }
 
-  const maxBytes = mimeType.startsWith("video/") ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
+  const maxBytes = mimeType.startsWith("video/")
+    ? 50 * 1024 * 1024
+    : 10 * 1024 * 1024;
   const buffer = await readCobaltBody(response, signal, maxBytes);
   if (buffer.byteLength === 0) {
     throw new MediaResolveError("Cobalt returned an empty file.", 422);
   }
+  const secs = Math.max(Date.now() - start, 1) / 1000;
+  const mb = buffer.byteLength / 1024 / 1024;
+  console.log(
+    `[cobalt] ${mb.toFixed(1)} MB in ${secs.toFixed(1)} s (${(mb / secs).toFixed(2)} MB/s)`,
+  );
   return { buffer, mimeType: mimeType as keyof typeof IMAGE_SAFE };
 }
 

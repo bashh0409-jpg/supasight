@@ -243,6 +243,7 @@ const ProjectCard = ({
           showProjectTransition(currentTitle, {
             onCovered: () => router.push(projectHref),
             lastViewed,
+            waitForCanvas: true,
           });
         }}
         aria-label={`Open project ${currentTitle}`}
@@ -276,6 +277,7 @@ const ProjectCard = ({
             showProjectTransition(currentTitle, {
               onCovered: () => router.push(projectHref),
               lastViewed,
+              waitForCanvas: true,
             });
           }}
           className="flex min-w-0 flex-col gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
