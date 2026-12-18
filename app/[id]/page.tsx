@@ -662,6 +662,8 @@ type CanvasDrag = {
       itemX: number;
       itemY: number;
       startZoom: number;
+      initialBounds: CanvasAlignmentBounds;
+      alignmentTargets: CanvasAlignmentBounds[];
       width: number;
       height: number;
       initialWidth: number | null;
@@ -3342,6 +3344,207 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     };
   }
 
+  function getCanvasResizeAlignment(
+    drag: Extract<CanvasDrag, { kind: "resize" }>,
+    proposed: { x: number; y: number; width: number; height: number },
+  ) {
+    const canvasBounds = canvasRef.current?.getBoundingClientRect();
+    const emptyGuides = { vertical: null, horizontal: null, gaps: [] };
+    if (!canvasBounds) return { bounds: proposed, guides: emptyGuides };
+
+    const horizontalDirection = drag.handle.includes("w")
+      ? -1
+      : drag.handle.includes("e")
+        ? 1
+        : 0;
+    const verticalDirection = drag.handle.includes("n")
+      ? -1
+      : drag.handle.includes("s")
+        ? 1
+        : 0;
+    const zoom = drag.startZoom;
+    const getScreenBounds = (bounds: typeof proposed): CanvasAlignmentBounds => {
+      const left =
+        drag.initialBounds.left +
+        ((bounds.x - drag.itemX) -
+          (bounds.width - drag.width) / 2) *
+          zoom;
+      const top =
+        drag.initialBounds.top +
+        ((bounds.y - drag.itemY) -
+          (bounds.height - drag.height) / 2) *
+          zoom;
+      return {
+        left,
+        right: left + bounds.width * zoom,
+        top,
+        bottom: top + bounds.height * zoom,
+      };
+    };
+    const getAnchors = (bounds: CanvasAlignmentBounds) => ({
+      x: [bounds.left, (bounds.left + bounds.right) / 2, bounds.right],
+      y: [bounds.top, (bounds.top + bounds.bottom) / 2, bounds.bottom],
+    });
+    const ratio = drag.width / drag.height;
+    const getCandidate = (
+      bounds: typeof proposed,
+      axis: "x" | "y",
+    ) => {
+      const screen = getScreenBounds(bounds);
+      const anchors = getAnchors(screen)[axis];
+      const handleDirection = axis === "x" ? horizontalDirection : verticalDirection;
+      const aspectDrivenDirection =
+        axis === "x" ? verticalDirection : horizontalDirection;
+      if (handleDirection === 0 && (!drag.aspectLocked || aspectDrivenDirection === 0)) {
+        return null;
+      }
+
+      const dimension = axis === "x" ? bounds.width : bounds.height;
+      const screenPerDimension = axis === "x" ? zoom : zoom;
+      const coefficients =
+        handleDirection !== 0
+          ? handleDirection > 0
+            ? [0, 0.5, 1]
+            : [-1, -0.5, 0]
+          : [-0.5, 0, 0.5];
+      const targets = drag.alignmentTargets.flatMap((target) => {
+        const targetAnchors = getAnchors(target)[axis];
+        return targetAnchors.map((coordinate, anchorIndex) => {
+          const offset = coordinate - anchors[anchorIndex];
+          const coefficient = coefficients[anchorIndex];
+          if (Math.abs(offset) > CANVAS_ALIGNMENT_THRESHOLD) return null;
+          if (coefficient === 0 && Math.abs(offset) > 0.5) return null;
+
+          const dimensionDelta =
+            coefficient === 0
+              ? 0
+              : offset / (coefficient * screenPerDimension);
+          if (dimension + dimensionDelta < 1) return null;
+
+          return {
+            offset,
+            coordinate,
+            dimensionDelta,
+            anchorIndex,
+          };
+        }).filter((candidate) => candidate !== null);
+      });
+
+      return targets.reduce<(typeof targets)[number] | null>(
+        (best, candidate) =>
+          !best || Math.abs(candidate.offset) < Math.abs(best.offset)
+            ? candidate
+            : best,
+        null,
+      );
+    };
+    const applyAxisSnap = (
+      bounds: typeof proposed,
+      axis: "x" | "y",
+      candidate: NonNullable<ReturnType<typeof getCandidate>>,
+    ) => {
+      const dimensionDelta = candidate.dimensionDelta;
+      const widthDelta =
+        axis === "x"
+          ? dimensionDelta
+          : drag.aspectLocked
+            ? dimensionDelta * ratio
+            : 0;
+      const heightDelta =
+        axis === "y"
+          ? dimensionDelta
+          : drag.aspectLocked
+            ? dimensionDelta / ratio
+            : 0;
+      return {
+        x:
+          bounds.x +
+          (horizontalDirection * widthDelta) / 2,
+        y:
+          bounds.y +
+          (verticalDirection * heightDelta) / 2,
+        width: bounds.width + widthDelta,
+        height: bounds.height + heightDelta,
+      };
+    };
+
+    let bounds = proposed;
+    let vertical: number | null = null;
+    let horizontal: number | null = null;
+    const xCandidate = getCandidate(bounds, "x");
+    const yCandidate = getCandidate(bounds, "y");
+
+    if (drag.aspectLocked) {
+      const candidate =
+        xCandidate &&
+        (!yCandidate ||
+          Math.abs(xCandidate.offset) <= Math.abs(yCandidate.offset))
+          ? xCandidate
+          : yCandidate;
+      if (candidate) {
+        const axis = candidate === xCandidate ? "x" : "y";
+        bounds = applyAxisSnap(bounds, axis, candidate);
+        if (axis === "x") vertical = candidate.coordinate - canvasBounds.left;
+        else horizontal = candidate.coordinate - canvasBounds.top;
+
+        const aligned = getAnchors(getScreenBounds(bounds));
+        if (axis !== "x") {
+          const next = getCandidate(bounds, "x");
+          if (next && Math.abs(aligned.x[next.anchorIndex] - next.coordinate) <= 0.5) {
+            vertical = next.coordinate - canvasBounds.left;
+          }
+        }
+        if (axis !== "y") {
+          const next = getCandidate(bounds, "y");
+          if (next && Math.abs(aligned.y[next.anchorIndex] - next.coordinate) <= 0.5) {
+            horizontal = next.coordinate - canvasBounds.top;
+          }
+        }
+      }
+    } else {
+      if (xCandidate) {
+        bounds = applyAxisSnap(bounds, "x", xCandidate);
+        vertical = xCandidate.coordinate - canvasBounds.left;
+      }
+      const nextYCandidate = getCandidate(bounds, "y");
+      if (nextYCandidate) {
+        bounds = applyAxisSnap(bounds, "y", nextYCandidate);
+        horizontal = nextYCandidate.coordinate - canvasBounds.top;
+      }
+    }
+
+    return {
+      bounds,
+      guides: { vertical, horizontal, gaps: [] },
+    };
+  }
+
+  function getCanvasResizeAlignmentTargets(itemKey: string) {
+    return Array.from(
+      canvasWorldRef.current?.querySelectorAll<HTMLElement>(
+        "[data-canvas-image-id], [data-canvas-shape-id]",
+      ) ?? [],
+    ).flatMap((element) => {
+      const key = element.dataset.canvasImageId
+        ? `image:${element.dataset.canvasImageId}`
+        : element.dataset.canvasShapeId
+          ? `shape:${element.dataset.canvasShapeId}`
+          : null;
+      if (key === itemKey) return [];
+      const target = element.getBoundingClientRect();
+      return target.width > 0 && target.height > 0
+        ? [
+            {
+              left: target.left,
+              right: target.right,
+              top: target.top,
+              bottom: target.bottom,
+            },
+          ]
+        : [];
+    });
+  }
+
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (
       applyingCanvasHistoryRef.current ||
@@ -3424,6 +3627,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           canvasShape.id === shapeId && canvasShape.kind === "Frame",
       );
       if (shape && shape.kind === "Frame") {
+        const bounds = shapeElement?.getBoundingClientRect();
+        if (!bounds) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         setSelectedCanvasItem(`shape:${shape.id}`);
         canvasDragRef.current = {
@@ -3437,6 +3642,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           itemX: shape.x,
           itemY: shape.y,
           startZoom: Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM),
+          initialBounds: {
+            left: bounds.left,
+            right: bounds.right,
+            top: bounds.top,
+            bottom: bounds.bottom,
+          },
+          alignmentTargets: getCanvasResizeAlignmentTargets(
+            `shape:${shape.id}`,
+          ),
           width: shape.width,
           height: shape.height,
           initialWidth: shape.width,
@@ -3470,6 +3684,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           itemX: image.x,
           itemY: image.y,
           startZoom: zoom,
+          initialBounds: {
+            left: bounds.left,
+            right: bounds.right,
+            top: bounds.top,
+            bottom: bounds.bottom,
+          },
+          alignmentTargets: getCanvasResizeAlignmentTargets(
+            `image:${image.id}`,
+          ),
           width: image.width ?? bounds.width / zoom,
           height: image.height ?? bounds.height / zoom,
           initialWidth: image.width,
@@ -3687,16 +3910,16 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
 
     if (drag.kind === "resize") {
-      const bounds = getCanvasResizeBounds(
+      const resizedBounds = getCanvasResizeBounds(
         drag,
         event.clientX,
         event.clientY,
       );
-      setCanvasAlignmentGuides({
-        vertical: null,
-        horizontal: null,
-        gaps: [],
-      });
+      const { bounds, guides } = getCanvasResizeAlignment(
+        drag,
+        resizedBounds,
+      );
+      setCanvasAlignmentGuides(guides);
       if (drag.itemType === "frame") {
         const shapeId = Number(drag.itemId);
         updateCanvasShapes((shapesOnCanvas) =>
@@ -3780,7 +4003,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       setSelectedCanvasItem(`shape:${id}`);
       setActiveTool("Select");
     } else if (drag.kind === "resize") {
-      const bounds =
+      const resizedBounds =
         event.type === "pointercancel"
           ? {
               x: drag.itemX,
@@ -3793,6 +4016,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               event.clientX,
               event.clientY,
             );
+      const { bounds } =
+        event.type === "pointercancel"
+          ? { bounds: resizedBounds }
+          : getCanvasResizeAlignment(drag, resizedBounds);
 
       if (drag.itemType === "frame") {
         const shapeId = Number(drag.itemId);

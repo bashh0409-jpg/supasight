@@ -235,7 +235,7 @@ export function ProjectTransitionProvider({
               <p
                 key={transition.id}
                 ref={curtainRef}
-                className="text-xs uppercase font-animo font-semibold text-white/60"
+                className="text-xs uppercase hidden font-animo font-semibold text-white/60"
               >
                 {transition.lastViewed.trim()
                   ? ` ${transition.lastViewed.trim()}`
