@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { NotificationProvider } from "./components/NotificationProvider";
 import { ProjectTransitionProvider } from "./components/ProjectTransition";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import {
   createPageMetadata,
   DEFAULT_SITE_TITLE,
@@ -35,7 +36,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} font-mono ${geistMono.variable} h-full antialiased`}
     >
+      
       <body className="min-h-full font-sans tracking-tight flex flex-col">
+        <SpeedInsights />
         <NotificationProvider>
           <ProjectTransitionProvider>{children}</ProjectTransitionProvider>
         </NotificationProvider>
