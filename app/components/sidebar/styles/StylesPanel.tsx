@@ -7,10 +7,12 @@ import type { LayoutSettings, LayoutSettingsUpdate } from "../types";
 
 export default function StylesPanel({
   selectedLayout,
+  canvasColors,
   onUpdateLayout,
   onCommitLayout,
 }: {
   selectedLayout: LayoutSettings | null;
+  canvasColors: string[];
   onUpdateLayout: (update: LayoutSettingsUpdate) => void;
   onCommitLayout: () => void;
 }) {
@@ -23,9 +25,10 @@ export default function StylesPanel({
         onScroll={(event) => setIsScrolled(event.currentTarget.scrollTop > 0)}
       >
         <div className="flex flex-col gap-4">
-          <TypographySection />
+          <TypographySection canvasColors={canvasColors} />
           <LayoutPanel
             selectedLayout={selectedLayout}
+            canvasColors={canvasColors}
             onUpdateLayout={onUpdateLayout}
             onCommitLayout={onCommitLayout}
           />

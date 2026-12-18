@@ -41,7 +41,11 @@ function toOptions(values: (string | number)[]) {
   return values.map((value) => ({ value, label: value }));
 }
 
-export default function TypographySection() {
+export default function TypographySection({
+  canvasColors,
+}: {
+  canvasColors: string[];
+}) {
   const [selectedFont, setSelectedFont] = useState("Geist");
   const [weights, setWeights] = useState([
     100, 200, 300, 400, 500, 600, 700, 800, 900,
@@ -173,6 +177,7 @@ export default function TypographySection() {
         <ColorField
           label="Font color"
           value={color}
+          canvasColors={canvasColors}
           onChange={setColor}
         />
       </StyleField>

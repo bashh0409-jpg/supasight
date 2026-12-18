@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   ChevronDown,
@@ -79,6 +80,18 @@ export default function LayersSearch({
   const visibleResults = searchResults.filter(
     (result) => activeFilter === "all" || result.category === activeFilter,
   );
+  const layerItemKeys = new Set(layerItems.map((layer) => layer.key));
+  const layerChildren = new Map<string, SidebarSearchResult[]>();
+  const orderedLayers = layerItems.slice().reverse();
+  for (const layer of orderedLayers) {
+    if (!layer.parentKey || !layerItemKeys.has(layer.parentKey)) continue;
+    const children = layerChildren.get(layer.parentKey) ?? [];
+    children.push(layer);
+    layerChildren.set(layer.parentKey, children);
+  }
+  const rootLayers = orderedLayers.filter(
+    (layer) => !layer.parentKey || !layerItemKeys.has(layer.parentKey),
+  );
 
   const startEditingName = (key: string, name: string) => {
     setEditingNameKey(key);
@@ -115,6 +128,88 @@ export default function LayersSearch({
       event.stopPropagation();
       cancelEditingName();
     }
+  };
+  const renderLayer = (layer: SidebarSearchResult): ReactNode => {
+    const isEditing = editingNameKey === layer.key;
+    const children = layerChildren.get(layer.key) ?? [];
+
+    return (
+      <div key={layer.key}>
+        <div
+          className={`group relative flex min-w-0 items-center gap-1 rounded-md ${
+            selectedLayerKey === layer.key
+              ? "bg-white/15"
+              : "hover:bg-white/10"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className="absolute -left-3 top-3.5 h-[2px] w-3.5 bg-[#444]"
+          />
+          {isEditing ? (
+            <div className="flex h-7 min-w-0 flex-1 items-center gap-2 px-2">
+              <LayerIcon category={layer.category} />
+              <input
+                autoFocus
+                aria-label={`Rename ${layer.title}`}
+                maxLength={80}
+                value={nameDraft}
+                onChange={(event) => setNameDraft(event.target.value)}
+                onBlur={commitEditingName}
+                onKeyDown={handleNameKeyDown}
+                className="h-7 min-w-0 flex-1 bg-transparent text-[10px] font-semibold text-white outline-none"
+              />
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-label={`Focus ${layer.category}: ${layer.title}`}
+                aria-pressed={selectedLayerKey === layer.key}
+                onClick={() => onSelectSearchResult(layer.key)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+              >
+                <LayerIcon category={layer.category} />
+              </button>
+              {canRename ? (
+                <button
+                  type="button"
+                  aria-label={`Rename ${layer.title}`}
+                  onDoubleClick={() =>
+                    startEditingName(layer.key, layer.title)
+                  }
+                  onKeyDown={(event) =>
+                    handleRenameKeyDown(event, layer.key, layer.title)
+                  }
+                  className="h-7 min-w-0 flex-1 truncate rounded-md px-1 text-left text-[10px] font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+                >
+                  {layer.title}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Focus ${layer.category}: ${layer.title}`}
+                  aria-pressed={selectedLayerKey === layer.key}
+                  onClick={() => onSelectSearchResult(layer.key)}
+                  className="h-8 min-w-0 flex-1 truncate rounded-md px-1 text-left text-[10px] font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+                >
+                  {layer.title}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        {children.length > 0 && (
+          <div
+            role="group"
+            aria-label={`${layer.title} contents`}
+            className="relative ml-4 flex flex-col gap-1 border-l-2 border-[#444] pl-3"
+          >
+            {children.map(renderLayer)}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -192,96 +287,18 @@ export default function LayersSearch({
             aria-label="Layers in Main folder"
             className="relative ml-4 flex flex-col gap-1 pl-3"
           >
-            {layerItems.length > 0 && (
+            {rootLayers.length > 0 && (
               <span
                 aria-hidden="true"
                 className="absolute bottom-3.5 left-0 top-0 w-[2px] bg-[#444]"
               />
             )}
-            {layerItems.length === 0 ? (
+            {rootLayers.length === 0 ? (
               <p className="px-2 py-2 text-[10px] font-semibold text-white">
                 No layers in this folder yet.
               </p>
             ) : (
-              layerItems
-                .slice()
-                .reverse()
-                .map((layer) => {
-                  const isEditing = editingNameKey === layer.key;
-                  return (
-                    <div
-                      key={layer.key}
-                      className={`group relative flex min-w-0 items-center gap-1 rounded-md ${
-                        selectedLayerKey === layer.key
-                          ? "bg-white/15"
-                          : "hover:bg-white/10"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="absolute -left-3 top-3.5 h-[2px] w-3.5 bg-[#444]"
-                      />
-                      {isEditing ? (
-                        <div className="flex h-7 min-w-0 flex-1 items-center gap-2 px-2">
-                          <LayerIcon category={layer.category} />
-                          <input
-                            autoFocus
-                            aria-label={`Rename ${layer.title}`}
-                            maxLength={80}
-                            value={nameDraft}
-                            onChange={(event) =>
-                              setNameDraft(event.target.value)
-                            }
-                            onBlur={commitEditingName}
-                            onKeyDown={handleNameKeyDown}
-                            className="h-7 min-w-0 flex-1 bg-transparent text-[10px] font-semibold text-white outline-none"
-                          />
-                        </div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            aria-label={`Focus ${layer.category}: ${layer.title}`}
-                            aria-pressed={selectedLayerKey === layer.key}
-                            onClick={() => onSelectSearchResult(layer.key)}
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
-                          >
-                            <LayerIcon category={layer.category} />
-                          </button>
-                          {canRename ? (
-                            <button
-                              type="button"
-                              aria-label={`Rename ${layer.title}`}
-                              onDoubleClick={() =>
-                                startEditingName(layer.key, layer.title)
-                              }
-                              onKeyDown={(event) =>
-                                handleRenameKeyDown(
-                                  event,
-                                  layer.key,
-                                  layer.title,
-                                )
-                              }
-                              className="h-7 min-w-0 flex-1 truncate rounded-md px-1 text-left text-[10px] font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
-                            >
-                              {layer.title}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              aria-label={`Focus ${layer.category}: ${layer.title}`}
-                              aria-pressed={selectedLayerKey === layer.key}
-                              onClick={() => onSelectSearchResult(layer.key)}
-                              className="h-8 min-w-0 flex-1 truncate rounded-md px-1 text-left text-[10px] font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
-                            >
-                              {layer.title}
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  );
-                })
+              rootLayers.map(renderLayer)
             )}
           </div>
         </div>

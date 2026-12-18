@@ -68,7 +68,7 @@ export default function CreateProjectButton({
           role="alert"
           className="absolute left-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-sm border border-red-200 bg-red-200 px-2 p-1 text-left text-xs leading-4 text-red-700 font-semibold shadow-lg"
         >
-          {state.error}ed3ed3edfe3
+          {state.error}
         </p>
       )}
     </form>

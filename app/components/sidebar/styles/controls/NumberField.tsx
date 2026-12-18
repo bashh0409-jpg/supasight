@@ -5,6 +5,7 @@ import { ChevronDown } from "lucide-react";
 
 export default function NumberField({
   label,
+  indicator,
   value,
   presets,
   onChange,
@@ -13,6 +14,7 @@ export default function NumberField({
   disabled = false,
 }: {
   label: string;
+  indicator?: string;
   value: number;
   presets: number[];
   onChange: (value: number) => void;
@@ -28,6 +30,14 @@ export default function NumberField({
         disabled ? "opacity-50" : "hover:bg-white/20 focus-within:bg-white/20"
       }`}
     >
+      {indicator && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1.5 text-[9px] font-semibold uppercase text-white/50"
+        >
+          {indicator}
+        </span>
+      )}
       <input
         type="text"
         inputMode={min === undefined ? "text" : "decimal"}
@@ -60,7 +70,9 @@ export default function NumberField({
         onKeyDown={(event) => {
           if (event.key === "Enter") event.currentTarget.blur();
         }}
-        className="h-full w-full min-w-0 bg-transparent pl-2 pr-5 font-semibold text-white outline-none"
+        className={`h-full w-full min-w-0 bg-transparent pr-5 font-semibold text-white outline-none ${
+          indicator ? "pl-5" : "pl-2"
+        }`}
       />
       <ChevronDown
         size={12}

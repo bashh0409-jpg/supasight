@@ -33,6 +33,7 @@ import {
   Command,
 } from "lucide-react";
 import Link from "next/link";
+import NextImage from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { IoMenuOutline } from "react-icons/io5";
 import {
@@ -72,7 +73,6 @@ import {
   CANVAS_VIDEO_MAX_SIZE,
   isCanvasMediaMimeType,
 } from "../../lib/canvas-media";
-import { signOut } from "../auth/actions";
 import AnimatedModal from "../components/AnimatedModal";
 import LogoGradient from "../components/LogoGradient";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
@@ -363,6 +363,7 @@ type CanvasShape =
       height: number;
       fill?: string;
       aspectLocked?: boolean;
+      children?: string[];
       x: number;
       y: number;
     }
@@ -394,6 +395,7 @@ type CanvasImage = {
 
 type CanvasSearchResult = {
   key: string;
+  parentKey?: string;
   itemId: string;
   itemType: "image" | "shape";
   category: "Image" | "Video" | "Link" | "Shape" | "Frame";
@@ -645,7 +647,14 @@ type CanvasDrag = {
   startY: number;
 } & (
   | { kind: "pan"; panX: number; panY: number }
-  | { kind: "shape"; shapeId: number; shapeX: number; shapeY: number }
+  | {
+      kind: "shape";
+      shapeId: number;
+      shapeX: number;
+      shapeY: number;
+      nestedShapePositions: { id: number; x: number; y: number }[];
+      nestedImagePositions: { id: string; x: number; y: number }[];
+    }
   | {
       kind: "image";
       imageId: string;
@@ -675,13 +684,9 @@ type CanvasDrag = {
 
 type CanvasResizeHandle =
   | "nw"
-  | "n"
   | "ne"
-  | "e"
   | "se"
-  | "s"
-  | "sw"
-  | "w";
+  | "sw";
 
 type CanvasAlignmentBounds = {
   left: number;
@@ -711,6 +716,158 @@ type CanvasFrameBounds = {
   width: number;
   height: number;
 };
+
+function isCanvasPointInsideFrame(
+  point: { x: number; y: number },
+  frame: Extract<CanvasShape, { kind: "Frame" }>,
+) {
+  return (
+    point.x >= frame.x - frame.width / 2 &&
+    point.x <= frame.x + frame.width / 2 &&
+    point.y >= frame.y - frame.height / 2 &&
+    point.y <= frame.y + frame.height / 2
+  );
+}
+
+function isCanvasFrameInsideFrame(
+  child: Extract<CanvasShape, { kind: "Frame" }>,
+  parent: Extract<CanvasShape, { kind: "Frame" }>,
+) {
+  return (
+    parent.id !== child.id &&
+    parent.width * parent.height > child.width * child.height &&
+    child.x - child.width / 2 >= parent.x - parent.width / 2 &&
+    child.x + child.width / 2 <= parent.x + parent.width / 2 &&
+    child.y - child.height / 2 >= parent.y - parent.height / 2 &&
+    child.y + child.height / 2 <= parent.y + parent.height / 2
+  );
+}
+
+function initializeCanvasFrameChildren(
+  shapes: CanvasShape[],
+  images: CanvasImage[],
+): CanvasShape[] {
+  const frames = shapes.filter(
+    (shape): shape is Extract<CanvasShape, { kind: "Frame" }> =>
+      shape.kind === "Frame",
+  );
+  const parentByKey = new Map<string, string>();
+  const validKeys = new Set(getCanvasItemKeys(shapes, images));
+  for (const frame of frames) {
+    for (const childKey of frame.children ?? []) {
+      if (validKeys.has(childKey) && !parentByKey.has(childKey)) {
+        parentByKey.set(childKey, `shape:${frame.id}`);
+      }
+    }
+  }
+
+  const legacyFrames = frames.filter((frame) => frame.children === undefined);
+  const assignLegacyParent = (
+    key: string,
+    point: { x: number; y: number },
+    childFrame?: Extract<CanvasShape, { kind: "Frame" }>,
+  ) => {
+    if (parentByKey.has(key)) return;
+    const parent = legacyFrames
+      .filter((frame) =>
+        childFrame
+          ? isCanvasFrameInsideFrame(childFrame, frame)
+          : isCanvasPointInsideFrame(point, frame),
+      )
+      .sort(
+        (left, right) =>
+          left.width * left.height - right.width * right.height,
+      )[0];
+    if (parent) parentByKey.set(key, `shape:${parent.id}`);
+  };
+  for (const shape of shapes) {
+    if (shape.kind === "Frame") {
+      assignLegacyParent(`shape:${shape.id}`, shape, shape);
+    } else {
+      assignLegacyParent(`shape:${shape.id}`, shape);
+    }
+  }
+  for (const image of images) {
+    assignLegacyParent(`image:${image.id}`, image);
+  }
+
+  return shapes.map((shape) => {
+    if (shape.kind !== "Frame") return shape;
+    const parentKey = `shape:${shape.id}`;
+    const children = [
+      ...new Set([
+        ...(shape.children ?? []).filter(
+          (childKey) =>
+            validKeys.has(childKey) &&
+            parentByKey.get(childKey) === parentKey,
+        ),
+        ...[...parentByKey]
+          .filter(([, childParentKey]) => childParentKey === parentKey)
+          .map(([childKey]) => childKey),
+      ]),
+    ];
+    return shape.children?.length === children.length &&
+      shape.children.every((childKey, index) => childKey === children[index])
+      ? shape
+      : { ...shape, children };
+  });
+}
+
+function getCanvasFrameParentMap(shapes: CanvasShape[]) {
+  const parents = new Map<string, string>();
+  for (const shape of shapes) {
+    if (shape.kind !== "Frame") continue;
+    for (const childKey of shape.children ?? []) {
+      if (!parents.has(childKey)) {
+        parents.set(childKey, `shape:${shape.id}`);
+      }
+    }
+  }
+  return parents;
+}
+
+function getCanvasDescendantItemKeys(
+  shapes: CanvasShape[],
+  frameKey: string,
+) {
+  const childrenByParent = new Map<string, string[]>();
+  for (const shape of shapes) {
+    if (shape.kind !== "Frame") continue;
+    childrenByParent.set(`shape:${shape.id}`, shape.children ?? []);
+  }
+
+  const descendants = new Set<string>();
+  const visit = (parentKey: string) => {
+    for (const childKey of childrenByParent.get(parentKey) ?? []) {
+      if (descendants.has(childKey)) continue;
+      descendants.add(childKey);
+      if (childKey.startsWith("shape:")) visit(childKey);
+    }
+  };
+  visit(frameKey);
+  return descendants;
+}
+
+function reparentCanvasItems(
+  shapes: CanvasShape[],
+  parentFrameId: number | null,
+  childKeys: string[],
+) {
+  const childKeySet = new Set(childKeys);
+  return shapes.map((shape) => {
+    if (shape.kind !== "Frame") return shape;
+    const children = (shape.children ?? []).filter(
+      (childKey) => !childKeySet.has(childKey),
+    );
+    if (shape.id === parentFrameId) {
+      children.push(...childKeys);
+    }
+    return children.length === (shape.children ?? []).length &&
+      children.every((childKey, index) => childKey === shape.children?.[index])
+      ? shape
+      : { ...shape, children };
+  });
+}
 
 type CanvasImportJobInput =
   | {
@@ -1626,14 +1783,26 @@ const CANVAS_RESIZE_HANDLES: {
   cursor: string;
   position: string;
 }[] = [
-  { id: "nw", cursor: "nwse-resize", position: "left-0 top-0 -translate-x-1/2 -translate-y-1/2" },
-  { id: "n", cursor: "ns-resize", position: "left-1/2 top-0 -translate-x-1/2 -translate-y-1/2" },
-  { id: "ne", cursor: "nesw-resize", position: "right-0 top-0 translate-x-1/2 -translate-y-1/2" },
-  { id: "e", cursor: "ew-resize", position: "right-0 top-1/2 translate-x-1/2 -translate-y-1/2" },
-  { id: "se", cursor: "nwse-resize", position: "bottom-0 right-0 translate-x-1/2 translate-y-1/2" },
-  { id: "s", cursor: "ns-resize", position: "bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2" },
-  { id: "sw", cursor: "nesw-resize", position: "bottom-0 left-0 -translate-x-1/2 translate-y-1/2" },
-  { id: "w", cursor: "ew-resize", position: "left-0 top-1/2 -translate-x-1/2 -translate-y-1/2" },
+  {
+    id: "nw",
+    cursor: "nwse-resize",
+    position: "left-0 top-0 -translate-x-1/2 -translate-y-1/2",
+  },
+  {
+    id: "ne",
+    cursor: "nesw-resize",
+    position: "right-0 top-0 translate-x-1/2 -translate-y-1/2",
+  },
+  {
+    id: "se",
+    cursor: "nwse-resize",
+    position: "bottom-0 right-0 translate-x-1/2 translate-y-1/2",
+  },
+  {
+    id: "sw",
+    cursor: "nesw-resize",
+    position: "bottom-0 left-0 -translate-x-1/2 translate-y-1/2",
+  },
 ];
 const CANVAS_GRID_SIZE = 24;
 const CANVAS_ALIGNMENT_THRESHOLD = 6;
@@ -1987,11 +2156,17 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       }
     }
 
+    const parentByKey = getCanvasFrameParentMap(canvasShapes);
+
     const orderIndex = new Map(
       canvasItemOrder.map((key, index) => [key, index] as const),
     );
 
     return results
+      .map((result) => ({
+        ...result,
+        parentKey: parentByKey.get(result.key),
+      }))
       .sort(
         (left, right) =>
           (orderIndex.get(left.key) ?? Number.MAX_SAFE_INTEGER) -
@@ -2032,6 +2207,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
     return null;
   }, [canvasImages, canvasShapes, selectedCanvasItem]);
+  const canvasColors = useMemo(() => {
+    const colors = new Map<string, string>();
+    for (const shape of canvasShapes) {
+      if (shape.kind !== "Frame") continue;
+      const color = shape.fill ?? "#ffffff";
+      colors.set(color.toLowerCase(), color);
+    }
+    return [...colors.values()];
+  }, [canvasShapes]);
   const importQueueCount =
     canvasImportJobs.filter((job) => job.status === "queued").length +
     Number(Boolean(activeCanvasImport));
@@ -2139,6 +2323,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const canvasLoadKey = isProjectId(projectId)
     ? `${projectId}:${canvasReloadKey}`
     : null;
+  const initializedFrameMembershipKeyRef = useRef<string | null>(null);
   const [canvasStateReadyKey, setCanvasStateReadyKey] = useState<string | null>(
     null,
   );
@@ -2516,6 +2701,105 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     setCanvasShapes(shapes);
     syncCanvasItemOrder(shapes, canvasImagesRef.current);
     scheduleCanvasStateSave();
+  }
+
+  const initializeLoadedFrameMembership = useCallback(() => {
+    if (!canvasStateLoadedRef.current || !canvasImagesLoadedRef.current) return;
+    const membershipKey = canvasLoadKey ?? "local";
+    if (initializedFrameMembershipKeyRef.current === membershipKey) return;
+    initializedFrameMembershipKeyRef.current = membershipKey;
+
+    const initializedShapes = initializeCanvasFrameChildren(
+      canvasStateRef.current.shapes,
+      canvasImagesRef.current,
+    );
+    if (
+      initializedShapes.some(
+        (shape, index) => shape !== canvasStateRef.current.shapes[index],
+      )
+    ) {
+      canvasStateRef.current = {
+        ...canvasStateRef.current,
+        shapes: initializedShapes,
+      };
+      setCanvasShapes(initializedShapes);
+      scheduleCanvasStateSave();
+    }
+  }, [canvasLoadKey, scheduleCanvasStateSave]);
+
+  function attachCanvasItemsToContainingFrames(
+    items: { key: string; position: { x: number; y: number } }[],
+  ) {
+    if (items.length === 0) return;
+    const frames = canvasStateRef.current.shapes.filter(
+      (shape): shape is Extract<CanvasShape, { kind: "Frame" }> =>
+        shape.kind === "Frame",
+    );
+    const childKeysByFrame = new Map<number, string[]>();
+    for (const item of items) {
+      const parent = frames
+        .filter((frame) => isCanvasPointInsideFrame(item.position, frame))
+        .sort(
+          (left, right) =>
+            left.width * left.height - right.width * right.height,
+        )[0];
+      if (!parent) continue;
+      const childKeys = childKeysByFrame.get(parent.id) ?? [];
+      childKeys.push(item.key);
+      childKeysByFrame.set(parent.id, childKeys);
+    }
+
+    if (childKeysByFrame.size === 0) return;
+    updateCanvasShapes((shapesOnCanvas) => {
+      let nextShapes = shapesOnCanvas;
+      for (const [frameId, childKeys] of childKeysByFrame) {
+        nextShapes = reparentCanvasItems(nextShapes, frameId, childKeys);
+      }
+      return nextShapes;
+    });
+  }
+
+  function reparentCanvasItemToContainingFrame(
+    key: string,
+    position: { x: number; y: number },
+  ) {
+    const shapes = canvasStateRef.current.shapes;
+    const frameKey = key.startsWith("shape:")
+      ? key
+      : null;
+    const draggedFrame = frameKey
+      ? shapes.find(
+          (shape): shape is Extract<CanvasShape, { kind: "Frame" }> =>
+            shape.kind === "Frame" && `shape:${shape.id}` === frameKey,
+        )
+      : null;
+
+    const descendantKeys = frameKey
+      ? getCanvasDescendantItemKeys(shapes, frameKey)
+      : new Set<string>();
+    const frames = shapes.filter(
+      (shape): shape is Extract<CanvasShape, { kind: "Frame" }> =>
+        shape.kind === "Frame" &&
+        `shape:${shape.id}` !== frameKey &&
+        !descendantKeys.has(`shape:${shape.id}`),
+    );
+    const parent = frames
+      .filter((frame) =>
+        draggedFrame
+          ? isCanvasFrameInsideFrame(
+              { ...draggedFrame, x: position.x, y: position.y },
+              frame,
+            )
+          : isCanvasPointInsideFrame(position, frame),
+      )
+      .sort(
+        (left, right) =>
+          left.width * left.height - right.width * right.height,
+      )[0];
+
+    updateCanvasShapes((shapesOnCanvas) =>
+      reparentCanvasItems(shapesOnCanvas, parent?.id ?? null, [key]),
+    );
   }
 
   const setCanvasTransformAnimation = useCallback((animate: boolean) => {
@@ -3713,14 +3997,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         (canvasShape) => canvasShape.id === shapeId,
       );
       if (shape) {
-        const before = getCanvasSnapshot();
-        updateCanvasShapes((shapesOnCanvas) =>
-          shapesOnCanvas.filter((canvasShape) => canvasShape.id !== shape.id),
-        );
-        recordCanvasHistory(before, getCanvasSnapshot());
-        setSelectedCanvasItem((selected) =>
-          selected === `shape:${shape.id}` ? null : selected,
-        );
+        void deleteCanvasItem(`shape:${shape.id}`);
         return;
       }
 
@@ -3750,6 +4027,29 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     );
 
     if (shape) {
+      const descendants =
+        shape.kind === "Frame"
+          ? getCanvasDescendantItemKeys(
+              canvasShapes,
+              `shape:${shape.id}`,
+            )
+          : new Set<string>();
+      const nestedShapePositions =
+        shape.kind === "Frame"
+          ? canvasShapes.flatMap((canvasShape) => {
+              return descendants.has(`shape:${canvasShape.id}`)
+                ? [{ id: canvasShape.id, x: canvasShape.x, y: canvasShape.y }]
+                : [];
+            })
+          : [];
+      const nestedImagePositions =
+        shape.kind === "Frame"
+          ? canvasImages.flatMap((image) =>
+              descendants.has(`image:${image.id}`)
+                ? [{ id: image.id, x: image.x, y: image.y }]
+                : [],
+            )
+          : [];
       setSelectedCanvasItem(`shape:${shape.id}`);
       canvasDragRef.current = {
         kind: "shape",
@@ -3759,6 +4059,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         shapeId: shape.id,
         shapeX: shape.x,
         shapeY: shape.y,
+        nestedShapePositions,
+        nestedImagePositions,
       };
       setMovingCanvasItem(`shape:${shape.id}`);
       return;
@@ -3864,7 +4166,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (activeTool !== "Shape") return;
     if (
       event.target instanceof Element &&
-      event.target.closest("[data-canvas-image-id], [data-canvas-shape-id]")
+      event.target.closest(
+        "[data-canvas-image-id], [data-canvas-shape-id]:not([data-canvas-frame])",
+      )
     ) {
       return;
     }
@@ -3880,9 +4184,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       x: position.x,
       y: position.y,
     };
-    updateCanvasShapes((shapesOnCanvas) => [
-      ...shapesOnCanvas,
-      newShape,
+    updateCanvasShapes((shapesOnCanvas) => [...shapesOnCanvas, newShape]);
+    attachCanvasItemsToContainingFrames([
+      { key: `shape:${id}`, position },
     ]);
     recordCanvasHistory(before, getCanvasSnapshot());
     setSelectedCanvasItem(`shape:${id}`);
@@ -3943,13 +4247,46 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
     let position = getDraggedPosition(drag, event.clientX, event.clientY);
     if (drag.kind === "shape") {
-      updateCanvasShapes((shapesOnCanvas) =>
-        shapesOnCanvas.map((canvasShape) =>
-          canvasShape.id === drag.shapeId
-            ? { ...canvasShape, ...position }
-            : canvasShape,
-        ),
+      const deltaX = position.x - drag.shapeX;
+      const deltaY = position.y - drag.shapeY;
+      const nestedPositions = new Map(
+        drag.nestedShapePositions.map((nested) => [
+          nested.id,
+          { x: nested.x + deltaX, y: nested.y + deltaY },
+        ]),
       );
+      updateCanvasShapes((shapesOnCanvas) =>
+        shapesOnCanvas.map((canvasShape) => {
+          if (canvasShape.id === drag.shapeId) {
+            return { ...canvasShape, ...position };
+          }
+          const nestedPosition = nestedPositions.get(canvasShape.id);
+          return nestedPosition
+            ? { ...canvasShape, ...nestedPosition }
+            : canvasShape;
+        }),
+      );
+      if (drag.nestedImagePositions.length > 0) {
+        setCanvasImages((images) =>
+          images.map((image) => {
+            const nested = drag.nestedImagePositions.find(
+              (item) => item.id === image.id,
+            );
+            return nested
+              ? { ...image, x: nested.x + deltaX, y: nested.y + deltaY }
+              : image;
+          }),
+        );
+      }
+      const draggedShape = canvasStateRef.current.shapes.find(
+        (shape) => shape.id === drag.shapeId,
+      );
+      if (draggedShape?.kind === "Frame") {
+        reparentCanvasItemToContainingFrame(
+          `shape:${draggedShape.id}`,
+          position,
+        );
+      }
     } else {
       const aligned = getCanvasImageAlignment(drag, position);
       position = aligned.position;
@@ -3958,6 +4295,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         images.map((image) =>
           image.id === drag.imageId ? { ...image, ...position } : image,
         ),
+      );
+      reparentCanvasItemToContainingFrame(
+        `image:${drag.imageId}`,
+        position,
       );
     }
   }
@@ -3991,14 +4332,63 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
       const before = getCanvasSnapshot();
       const id = canvasShapeIdRef.current++;
+      const newFrameKey = `shape:${id}`;
+      const frameProbe = {
+        id,
+        kind: "Frame" as const,
+        name: "Frame",
+        ...bounds,
+      };
+      const potentialChildren = new Set<string>();
+      for (const shape of before.shapes) {
+        if (
+          shape.kind === "Frame"
+            ? isCanvasFrameInsideFrame(shape, frameProbe)
+            : isCanvasPointInsideFrame(shape, frameProbe)
+        ) {
+          potentialChildren.add(`shape:${shape.id}`);
+        }
+      }
+      for (const image of before.images) {
+        if (isCanvasPointInsideFrame(image, frameProbe)) {
+          potentialChildren.add(`image:${image.id}`);
+        }
+      }
+
+      const existingParents = getCanvasFrameParentMap(before.shapes);
+      const childKeys = [...potentialChildren].filter((childKey) => {
+        let parentKey = existingParents.get(childKey);
+        while (parentKey) {
+          if (potentialChildren.has(parentKey)) return false;
+          parentKey = existingParents.get(parentKey);
+        }
+        return true;
+      });
+      const parentFrame = before.shapes
+        .filter(
+          (shape): shape is Extract<CanvasShape, { kind: "Frame" }> =>
+            shape.kind === "Frame" &&
+            isCanvasFrameInsideFrame(frameProbe, shape),
+        )
+        .sort(
+          (left, right) =>
+            left.width * left.height - right.width * right.height,
+        )[0];
+      let updatedShapes = reparentCanvasItems(
+        before.shapes,
+        parentFrame?.id ?? null,
+        [...childKeys, newFrameKey],
+      );
       const newFrame: CanvasShape = {
         id,
         kind: "Frame",
         name: "Frame",
         fill: "#ffffff",
+        children: childKeys,
         ...bounds,
       };
-      updateCanvasShapes((shapesOnCanvas) => [...shapesOnCanvas, newFrame]);
+      updatedShapes = [...updatedShapes, newFrame];
+      updateCanvasShapes(() => updatedShapes);
       recordCanvasHistory(before, getCanvasSnapshot());
       setSelectedCanvasItem(`shape:${id}`);
       setActiveTool("Select");
@@ -4029,6 +4419,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               ? { ...shape, ...bounds }
               : shape,
           ),
+        );
+        reparentCanvasItemToContainingFrame(
+          `shape:${shapeId}`,
+          { x: bounds.x, y: bounds.y },
         );
         if (event.type === "pointercancel") return;
 
@@ -4104,22 +4498,75 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         }
       }
     } else if (drag.kind === "shape") {
-      const position = getDraggedPosition(drag, event.clientX, event.clientY);
+      const position =
+        event.type === "pointercancel"
+          ? { x: drag.shapeX, y: drag.shapeY }
+          : getDraggedPosition(drag, event.clientX, event.clientY);
+      const deltaX = position.x - drag.shapeX;
+      const deltaY = position.y - drag.shapeY;
+      const nestedShapePositions = new Map(
+        drag.nestedShapePositions.map((nested) => [
+          nested.id,
+          { x: nested.x + deltaX, y: nested.y + deltaY },
+        ]),
+      );
+      const nestedImagePositions = new Map(
+        drag.nestedImagePositions.map((nested) => [
+          nested.id,
+          { x: nested.x + deltaX, y: nested.y + deltaY },
+        ]),
+      );
+      updateCanvasShapes((shapesOnCanvas) =>
+        shapesOnCanvas.map((shape) => {
+          if (shape.id === drag.shapeId) return { ...shape, ...position };
+          const nestedPosition = nestedShapePositions.get(shape.id);
+          return nestedPosition ? { ...shape, ...nestedPosition } : shape;
+        }),
+      );
+      if (drag.nestedImagePositions.length > 0) {
+        setCanvasImages((images) =>
+          images.map((image) => {
+            const nestedPosition = nestedImagePositions.get(image.id);
+            return nestedPosition ? { ...image, ...nestedPosition } : image;
+          }),
+        );
+      }
+
+      reparentCanvasItemToContainingFrame(
+        `shape:${drag.shapeId}`,
+        position,
+      );
+
+      if (event.type === "pointercancel") return;
       if (position.x !== drag.shapeX || position.y !== drag.shapeY) {
         const after = getCanvasSnapshot();
-        after.shapes = after.shapes.map((shape) =>
-          shape.id === drag.shapeId ? { ...shape, ...position } : shape,
-        );
         const before = {
           ...after,
-          shapes: after.shapes.map((shape) =>
-            shape.id === drag.shapeId
-              ? { ...shape, x: drag.shapeX, y: drag.shapeY }
-              : shape,
-          ),
+          shapes: after.shapes.map((shape) => {
+            if (shape.id === drag.shapeId) {
+              return { ...shape, x: drag.shapeX, y: drag.shapeY };
+            }
+            const previous = drag.nestedShapePositions.find(
+              (nested) => nested.id === shape.id,
+            );
+            return previous ? { ...shape, x: previous.x, y: previous.y } : shape;
+          }),
+          images: after.images.map((image) => {
+            const previous = drag.nestedImagePositions.find(
+              (nested) => nested.id === image.id,
+            );
+            return previous ? { ...image, x: previous.x, y: previous.y } : image;
+          }),
         };
-        updateCanvasShapes(() => after.shapes);
-        recordCanvasHistory(before, after);
+        const movedImages = after.images.filter((image) =>
+          drag.nestedImagePositions.some((nested) => nested.id === image.id),
+        );
+        if (await saveCanvasImagePositions(movedImages)) {
+          recordCanvasHistory(before, after);
+        } else {
+          updateCanvasShapes(() => before.shapes);
+          setCanvasImages(before.images);
+        }
       }
     } else if (drag.kind === "image" && isProjectId(projectId)) {
       const draggedPosition = getDraggedPosition(
@@ -4127,7 +4574,19 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         event.clientX,
         event.clientY,
       );
-      const position = getCanvasImageAlignment(drag, draggedPosition).position;
+      const position =
+        event.type === "pointercancel"
+          ? { x: drag.imageX, y: drag.imageY }
+          : getCanvasImageAlignment(drag, draggedPosition).position;
+      setCanvasImages((images) =>
+        images.map((image) =>
+          image.id === drag.imageId ? { ...image, ...position } : image,
+        ),
+      );
+      reparentCanvasItemToContainingFrame(
+        `image:${drag.imageId}`,
+        position,
+      );
       if (position.x !== drag.imageX || position.y !== drag.imageY) {
         const after = getCanvasSnapshot();
         after.images = after.images.map((image) =>
@@ -4141,11 +4600,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               : image,
           ),
         };
-        setCanvasImages((images) =>
-          images.map((image) =>
-            image.id === drag.imageId ? { ...image, ...position } : image,
-          ),
-        );
         if (await saveCanvasImagePosition(drag, position)) {
           recordCanvasHistory(before, after);
         }
@@ -4250,6 +4704,36 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       );
       setCanvasError(
         `Could not save the image position. ${getCanvasImageErrorMessage(error)}`,
+      );
+      return false;
+    } finally {
+      setIsSavingCanvasImagePosition(false);
+    }
+  }
+
+  async function saveCanvasImagePositions(images: CanvasImage[]) {
+    if (images.length === 0) return true;
+    if (!isProjectId(projectId)) {
+      setCanvasError("Open a saved project before moving images in a frame.");
+      return false;
+    }
+
+    setIsSavingCanvasImagePosition(true);
+    try {
+      const { error } = await createBrowserSupabaseClient().rpc(
+        "apply_canvas_image_changes",
+        {
+          target_project_id: projectId,
+          upsert_images: images.map(toCanvasImageRow),
+          delete_image_ids: [],
+        },
+      );
+      if (error) throw error;
+      return true;
+    } catch (error) {
+      console.error("Could not save images moved with a frame:", error);
+      setCanvasError(
+        `Could not save images moved with a frame. ${getCanvasImageErrorMessage(error)}`,
       );
       return false;
     } finally {
@@ -4543,7 +5027,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
 
     const before = getCanvasSnapshot();
-    if (before.shapes.length + before.images.length < 2) return;
     if (isProjectId(projectId) && !canvasImagesLoadedRef.current) {
       setCanvasError("Wait for canvas images to finish loading.");
       return;
@@ -4572,14 +5055,32 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     const shapesByKey = new Map(
       before.shapes.map((shape) => [`shape:${shape.id}`, shape]),
     );
+    const imagesByKey = new Map(
+      before.images.map((image) => [`image:${image.id}`, image]),
+    );
     const orderedKeys = normalizeCanvasItemOrder(
       canvasItemOrderRef.current,
       before.shapes,
       before.images,
     );
-    const layoutItems = orderedKeys.map((key) => {
+    const parentByKey = getCanvasFrameParentMap(before.shapes);
+    const selectedFrame =
+      selectedCanvasItem?.startsWith("shape:")
+        ? shapesByKey.get(selectedCanvasItem)
+        : undefined;
+    const frameToArrange =
+      selectedFrame?.kind === "Frame" ? selectedFrame : null;
+    const keysToArrange = frameToArrange
+      ? (frameToArrange.children ?? []).filter((key) =>
+          orderedKeys.includes(key),
+        )
+      : orderedKeys.filter((key) => !parentByKey.has(key));
+    if (keysToArrange.length === 0) return;
+
+    const layoutItems = keysToArrange.map((key) => {
       const rect = itemElements.get(key)?.getBoundingClientRect();
       const shape = shapesByKey.get(key);
+      const image = imagesByKey.get(key);
       const width =
         rect && rect.width > 0
           ? rect.width / zoom
@@ -4587,7 +5088,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             ? 256
             : shape
               ? 120
-              : 256;
+              : image?.width ?? 256;
       const height =
         rect && rect.height > 0
           ? rect.height / zoom
@@ -4595,29 +5096,55 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             ? 64
             : shape
               ? 120
-              : 192;
+              : image?.height ?? 192;
       return { key, width, height };
     });
 
     const viewportCenterX = -canvasPanRef.current.x / zoom;
     const viewportCenterY = -canvasPanRef.current.y / zoom;
     const margin = 32 / zoom;
+    const availableWidth = frameToArrange
+      ? Math.max(1, frameToArrange.width - 48)
+      : (bounds.width - 64) / zoom;
     const placements = layoutCanvasItemsMasonry(layoutItems, {
-      centerX: viewportCenterX,
-      topY: viewportCenterY - bounds.height / (2 * zoom) + margin,
-      availableWidth: (bounds.width - 64) / zoom,
+      centerX: frameToArrange?.x ?? viewportCenterX,
+      topY: frameToArrange
+        ? frameToArrange.y - frameToArrange.height / 2 + 24
+        : viewportCenterY - bounds.height / (2 * zoom) + margin,
+      availableWidth,
     });
-    const placementByKey = new Map(
-      placements.map((placement) => [placement.key, placement]),
-    );
+    const positionByKey = new Map<string, { x: number; y: number }>();
+    for (const placement of placements) {
+      const shape = shapesByKey.get(placement.key);
+      const original = shape ?? imagesByKey.get(placement.key);
+      if (!original) continue;
+
+      const deltaX = placement.x - original.x;
+      const deltaY = placement.y - original.y;
+      positionByKey.set(placement.key, { x: placement.x, y: placement.y });
+      for (const childKey of getCanvasDescendantItemKeys(
+        before.shapes,
+        placement.key,
+      )) {
+        const childShape = shapesByKey.get(childKey);
+        const childImage = imagesByKey.get(childKey);
+        const child = childShape ?? childImage;
+        if (child) {
+          positionByKey.set(childKey, {
+            x: child.x + deltaX,
+            y: child.y + deltaY,
+          });
+        }
+      }
+    }
     const after: CanvasSnapshot = {
       ...before,
       shapes: before.shapes.map((shape) => {
-        const position = placementByKey.get(`shape:${shape.id}`);
+        const position = positionByKey.get(`shape:${shape.id}`);
         return position ? { ...shape, x: position.x, y: position.y } : shape;
       }),
       images: before.images.map((image) => {
-        const position = placementByKey.get(`image:${image.id}`);
+        const position = positionByKey.get(`image:${image.id}`);
         return position ? { ...image, x: position.x, y: position.y } : image;
       }),
     };
@@ -4753,6 +5280,22 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       if (error) throw error;
       if (!data)
         throw new Error("You do not have permission to delete this image.");
+      const imageKey = `image:${image.id}`;
+      updateCanvasShapes((shapesOnCanvas) =>
+        shapesOnCanvas.map((shape) =>
+          shape.kind === "Frame"
+            ? {
+                ...shape,
+                children: (shape.children ?? []).filter(
+                  (childKey) => childKey !== imageKey,
+                ),
+              }
+            : shape,
+        ),
+      );
+      if (deleteHistoryEntry) {
+        deleteHistoryEntry.after = getCanvasSnapshot();
+      }
       try {
         if (image.storagePath) {
           await removeCanvasMediaObjects(projectId, [
@@ -4899,7 +5442,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       !itemKey ||
       applyingCanvasHistoryRef.current ||
       isImportingLink ||
-      isUploadingImages
+      isUploadingImages ||
+      isSavingCanvasImagePosition ||
+      isSavingImageName ||
+      deletingCanvasImageIdsRef.current.size > 0
     ) {
       return;
     }
@@ -4908,13 +5454,57 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       const shapeId = Number(itemKey.slice("shape:".length));
       if (!Number.isInteger(shapeId)) return;
 
+      const selectedShape = canvasStateRef.current.shapes.find(
+        (shape) => shape.id === shapeId,
+      );
+      if (!selectedShape) return;
+      const removedKeys = new Set([itemKey]);
+      if (selectedShape.kind === "Frame") {
+        for (const descendantKey of getCanvasDescendantItemKeys(
+          canvasStateRef.current.shapes,
+          itemKey,
+        )) {
+          removedKeys.add(descendantKey);
+        }
+
+        for (const descendantKey of removedKeys) {
+          if (!descendantKey.startsWith("image:")) continue;
+          const image = canvasImagesRef.current.find(
+            (canvasImage) =>
+              `image:${canvasImage.id}` === descendantKey,
+          );
+          if (!image) continue;
+          await deleteCanvasImage(image);
+          if (
+            canvasImagesRef.current.some(
+              (canvasImage) => canvasImage.id === image.id,
+            )
+          ) {
+            return;
+          }
+        }
+      }
+
       const before = getCanvasSnapshot();
       updateCanvasShapes((shapesOnCanvas) =>
-        shapesOnCanvas.filter((shape) => shape.id !== shapeId),
+        shapesOnCanvas
+          .filter(
+            (shape) => !removedKeys.has(`shape:${shape.id}`),
+          )
+          .map((shape) =>
+            shape.kind === "Frame"
+              ? {
+                  ...shape,
+                  children: (shape.children ?? []).filter(
+                    (childKey) => !removedKeys.has(childKey),
+                  ),
+                }
+              : shape,
+          ),
       );
       recordCanvasHistory(before, getCanvasSnapshot());
       setSelectedCanvasItem((selected) =>
-        selected === itemKey ? null : selected,
+        selected && removedKeys.has(selected) ? null : selected,
       );
       return;
     }
@@ -5387,6 +5977,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         ...images,
         ...uploaded.map(({ image, file }) => ({ ...image, sourceFile: file })),
       ]);
+      attachCanvasItemsToContainingFrames(
+        uploaded.map(({ image }) => ({
+          key: `image:${image.id}`,
+          position: { x: image.x, y: image.y },
+        })),
+      );
       recordCanvasHistory(before, getCanvasSnapshot());
       setSelectedCanvasItem(`image:${uploaded[importedCount - 1].image.id}`);
     }
@@ -5446,6 +6042,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           ...images,
           ...result.uploaded.map(({ image }) => image),
         ]);
+        attachCanvasItemsToContainingFrames(
+          result.uploaded.map(({ image }) => ({
+            key: `image:${image.id}`,
+            position: { x: image.x, y: image.y },
+          })),
+        );
         // One undo step removes the whole batch; it keeps the files for redo.
         const sourceFiles = new Map(
           result.uploaded.map(({ image, file }) => [image.id, file]),
@@ -5692,6 +6294,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     };
 
     updateCanvasShapes((shapesOnCanvas) => [...shapesOnCanvas, link]);
+    attachCanvasItemsToContainingFrames([
+      { key: `shape:${id}`, position: cardPosition },
+    ]);
     recordCanvasHistory(before, getCanvasSnapshot());
     setSelectedCanvasItem(`shape:${id}`);
     setActiveTool("Select");
@@ -6176,6 +6781,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           setCanvasEditableProjectId(canSave ? canvasProjectId : null);
           setCanvasStateReadyKey(`${canvasProjectId}:${canvasReloadKey}`);
           if (canSave) sweepOrphanedCanvasMedia(canvasProjectId);
+          initializeLoadedFrameMembership();
         }
       }
     }
@@ -6184,7 +6790,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return () => {
       active = false;
     };
-  }, [projectId, canvasReloadKey, setCanvasPan, updateCanvasZoom]);
+  }, [
+    initializeLoadedFrameMembership,
+    projectId,
+    canvasReloadKey,
+    setCanvasPan,
+    updateCanvasZoom,
+  ]);
 
   useEffect(() => {
     if (!isProjectId(projectId)) return;
@@ -6333,6 +6945,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         if (active) {
           canvasImagesLoadedRef.current = true;
           setCanvasImagesReadyKey(`${canvasProjectId}:${canvasReloadKey}`);
+          initializeLoadedFrameMembership();
         }
       }
     }
@@ -6341,7 +6954,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return () => {
       active = false;
     };
-  }, [projectId, canvasReloadKey, setCanvasImages]);
+  }, [
+    initializeLoadedFrameMembership,
+    projectId,
+    canvasReloadKey,
+    setCanvasImages,
+  ]);
 
   useEffect(() => {
     if (!canvasLoadKey) return;
@@ -6418,10 +7036,87 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     return () => observer.disconnect();
   }, []);
 
+  const canvasItemParents = getCanvasFrameParentMap(canvasShapes);
+  const canvasFrameShapes = canvasShapes.filter(
+    (shape): shape is Extract<CanvasShape, { kind: "Frame" }> =>
+      shape.kind === "Frame",
+  );
+  const canvasItemKeys = getCanvasItemKeys(canvasShapes, canvasImages);
+
+  const canvasItemChildren = new Map<string, string[]>();
+  for (const [itemKey, parentKey] of canvasItemParents) {
+    const children = canvasItemChildren.get(parentKey) ?? [];
+    children.push(itemKey);
+    canvasItemChildren.set(parentKey, children);
+  }
+  const orderIndex = new Map(
+    canvasItemOrder.map((itemKey, index) => [itemKey, index] as const),
+  );
+  const sortByCanvasOrder = (left: string, right: string) =>
+    (orderIndex.get(left) ?? Number.MAX_SAFE_INTEGER) -
+      (orderIndex.get(right) ?? Number.MAX_SAFE_INTEGER);
   const canvasItemZIndex = new Map<string, number>();
-  canvasItemOrder.forEach((itemKey, index) => {
-    canvasItemZIndex.set(itemKey, index + 1);
+  const canvasItemStride = canvasItemKeys.length + 1;
+  const rootItems = canvasItemKeys
+    .filter((itemKey) => !canvasItemParents.has(itemKey))
+    .sort(sortByCanvasOrder);
+  rootItems.forEach((rootKey, rootIndex) => {
+    let childIndex = 0;
+    const assignZIndex = (itemKey: string) => {
+      canvasItemZIndex.set(
+        itemKey,
+        rootIndex * canvasItemStride + childIndex++ + 1,
+      );
+      (canvasItemChildren.get(itemKey) ?? [])
+        .sort(sortByCanvasOrder)
+        .forEach(assignZIndex);
+    };
+    assignZIndex(rootKey);
   });
+  const canvasItemClipPaths = new Map<string, string>();
+  const itemPositions = new Map<string, { x: number; y: number }>();
+  for (const shape of canvasShapes) {
+    itemPositions.set(`shape:${shape.id}`, { x: shape.x, y: shape.y });
+  }
+  for (const image of canvasImages) {
+    itemPositions.set(`image:${image.id}`, { x: image.x, y: image.y });
+  }
+  for (const itemKey of canvasItemKeys) {
+    const position = itemPositions.get(itemKey);
+    if (!position) continue;
+
+    let parentKey = canvasItemParents.get(itemKey);
+    let left = Number.NEGATIVE_INFINITY;
+    let right = Number.POSITIVE_INFINITY;
+    let top = Number.NEGATIVE_INFINITY;
+    let bottom = Number.POSITIVE_INFINITY;
+    while (parentKey) {
+      const parentId = Number(parentKey.slice("shape:".length));
+      const parentFrame = canvasFrameShapes.find(
+        (frame) => frame.id === parentId,
+      );
+      if (!parentFrame) break;
+      left = Math.max(left, parentFrame.x - parentFrame.width / 2);
+      right = Math.min(right, parentFrame.x + parentFrame.width / 2);
+      top = Math.max(top, parentFrame.y - parentFrame.height / 2);
+      bottom = Math.min(bottom, parentFrame.y + parentFrame.height / 2);
+      parentKey = canvasItemParents.get(parentKey);
+    }
+
+    if (
+      Number.isFinite(left) &&
+      Number.isFinite(right) &&
+      Number.isFinite(top) &&
+      Number.isFinite(bottom)
+    ) {
+      const inset = (value: number) =>
+        `max(0px, calc(50% ${value < 0 ? "-" : "+"} ${Math.abs(value)}px))`;
+      canvasItemClipPaths.set(
+        itemKey,
+        `inset(${inset(top - position.y)} ${inset(position.x - right)} ${inset(position.y - bottom)} ${inset(left - position.x)})`,
+      );
+    }
+  }
   const selectedCanvasItemOrderIndex = selectedCanvasItem
     ? canvasItemOrder.indexOf(selectedCanvasItem)
     : -1;
@@ -6506,6 +7201,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               left: `calc(50% + ${x}px)`,
               top: `calc(50% + ${y}px)`,
               zIndex: canvasItemZIndex.get(`shape:${id}`) ?? 0,
+              clipPath: canvasItemClipPaths.get(`shape:${id}`),
             };
 
             if (shape.kind === "Link") {
@@ -6566,9 +7262,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                 <div
                   key={id}
                   data-canvas-shape-id={id}
+                  data-canvas-frame
                   role="group"
                   aria-label={`${shape.name} frame, ${shape.width} by ${shape.height}`}
-                  className={`${shapeClasses} box-border border border-zinc-300 bg-white text-zinc-500 shadow-sm dark:border-zinc-600`}
+                  className={`${shapeClasses} box-border bg-white text-zinc-500`}
                   style={{
                     ...positionStyle,
                     width: shape.width,
@@ -6678,6 +7375,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   width: image.width ?? undefined,
                   height: image.height ?? undefined,
                   zIndex: canvasItemZIndex.get(`image:${image.id}`) ?? 0,
+                  clipPath: canvasItemClipPaths.get(`image:${image.id}`),
                 }}
                 title="Right-click to view image details"
                 onContextMenu={(event) => {
@@ -6747,9 +7445,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   </button>
                 </div>
               ) : (
-                <img
+                <NextImage
                   src={image.signedUrl}
                   alt={image.fileName}
+                  width={1}
+                  height={1}
+                  unoptimized
                   draggable={false}
                   loading="lazy"
                   decoding="async"
@@ -7558,6 +8259,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         onRenameFolder={renameCanvasFolder}
         onRenameLayer={renameCanvasLayer}
         selectedLayout={selectedCanvasLayout}
+        canvasColors={canvasColors}
         onUpdateLayout={updateSelectedCanvasLayout}
         onCommitLayout={() => void commitCanvasImageLayoutEdit()}
       />

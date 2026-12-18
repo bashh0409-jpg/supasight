@@ -15,6 +15,7 @@ export type ChangeDecision = "allowed" | "rejected" | "reviewing" | null;
 
 export type SidebarSearchResult = {
   key: string;
+  parentKey?: string;
   category: "Image" | "Video" | "Link" | "Shape" | "Frame";
   title: string;
   detail: string;

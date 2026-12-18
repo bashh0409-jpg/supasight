@@ -33,6 +33,7 @@ type SidebarProps = {
   onRenameFolder: (name: string) => void;
   onRenameLayer: (key: string, name: string) => void;
   selectedLayout: LayoutSettings | null;
+  canvasColors: string[];
   onUpdateLayout: (update: LayoutSettingsUpdate) => void;
   onCommitLayout: () => void;
 };
@@ -53,6 +54,7 @@ export default function Sidebar({
   onRenameFolder,
   onRenameLayer,
   selectedLayout,
+  canvasColors,
   onUpdateLayout,
   onCommitLayout,
 }: SidebarProps) {
@@ -215,6 +217,7 @@ export default function Sidebar({
         {activeTab === "styles" && (
           <StylesPanel
             selectedLayout={selectedLayout}
+            canvasColors={canvasColors}
             onUpdateLayout={onUpdateLayout}
             onCommitLayout={onCommitLayout}
           />

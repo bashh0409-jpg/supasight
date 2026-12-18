@@ -1,6 +1,6 @@
 "use client";
 
-import { Lock, Unlock } from "lucide-react";
+import { Ratio, SquareDimensions } from "lucide-react";
 import ColorField from "./styles/controls/ColorField";
 import NumberField from "./styles/controls/NumberField";
 import StyleField from "./styles/controls/StyleField";
@@ -12,22 +12,23 @@ const HEIGHT_PRESETS = [568, 720, 844, 900, 1024, 1080, 1200];
 
 export default function LayoutPanel({
   selectedLayout,
+  canvasColors,
   onUpdateLayout,
   onCommitLayout,
 }: {
   selectedLayout: LayoutSettings | null;
+  canvasColors: string[];
   onUpdateLayout: (update: LayoutSettingsUpdate) => void;
   onCommitLayout: () => void;
 }) {
   return (
     <StyleSection title="Layout">
       <StyleField label="Dimensions">
-        <div className="flex w-full max-w-34 gap-1">
+        <div className="flex w-full max-w-44 items-center gap-1">
           <NumberField
             label={`${selectedLayout?.kind === "image" ? "Image" : "Frame"} width`}
-            value={
-              selectedLayout ? Number(selectedLayout.width.toFixed(2)) : 0
-            }
+            indicator="w"
+            value={selectedLayout ? Number(selectedLayout.width.toFixed(2)) : 0}
             presets={WIDTH_PRESETS}
             min={1}
             disabled={!selectedLayout}
@@ -36,6 +37,7 @@ export default function LayoutPanel({
           />
           <NumberField
             label={`${selectedLayout?.kind === "image" ? "Image" : "Frame"} height`}
+            indicator="h"
             value={
               selectedLayout ? Number(selectedLayout.height.toFixed(2)) : 0
             }
@@ -45,33 +47,40 @@ export default function LayoutPanel({
             onChange={(height) => onUpdateLayout({ height })}
             onCommit={onCommitLayout}
           />
+          <button
+            type="button"
+            aria-label={
+              selectedLayout?.aspectLocked
+                ? "Unlock aspect ratio"
+                : "Lock aspect ratio"
+            }
+            title={
+              selectedLayout?.aspectLocked
+                ? "Unlock aspect ratio"
+                : "Lock aspect ratio"
+            }
+            aria-pressed={selectedLayout?.aspectLocked ?? false}
+            disabled={!selectedLayout}
+            onClick={() =>
+              selectedLayout &&
+              onUpdateLayout({ aspectLocked: !selectedLayout.aspectLocked })
+            }
+            className="flex h-6 w-6 flex-none items-center justify-center rounded bg-white/10 text-white transition-colors hover:bg-white/20 disabled:cursor-default disabled:opacity-50"
+          >
+            {selectedLayout?.aspectLocked ? (
+              <Ratio aria-hidden="true" size={12} />
+            ) : (
+              <SquareDimensions aria-hidden="true" size={12} />
+            )}
+          </button>
         </div>
-      </StyleField>
-      <StyleField label="Aspect ratio">
-        <button
-          type="button"
-          aria-label={selectedLayout?.aspectLocked ? "Unlock aspect ratio" : "Lock aspect ratio"}
-          aria-pressed={selectedLayout?.aspectLocked ?? false}
-          disabled={!selectedLayout}
-          onClick={() =>
-            selectedLayout &&
-            onUpdateLayout({ aspectLocked: !selectedLayout.aspectLocked })
-          }
-          className="flex h-6 w-34 items-center justify-center gap-1 rounded bg-white/10 font-semibold text-white transition-colors hover:bg-white/20 disabled:cursor-default disabled:opacity-50"
-        >
-          {selectedLayout?.aspectLocked ? (
-            <Lock aria-hidden="true" size={12} />
-          ) : (
-            <Unlock aria-hidden="true" size={12} />
-          )}
-          {selectedLayout?.aspectLocked ? "Locked" : "Unlocked"}
-        </button>
       </StyleField>
       {selectedLayout?.kind === "frame" && (
         <StyleField label="Fill">
           <ColorField
             label="Frame fill"
             value={selectedLayout.fill ?? "#ffffff"}
+            canvasColors={canvasColors}
             onChange={(fill) => onUpdateLayout({ fill })}
           />
         </StyleField>

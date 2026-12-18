@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { enlargeMediaUrl, fileNameFromUrl, guessKindFromUrl } from "./enlarge";
 import type { ResolvedMediaItem } from "./types";
 import { MediaResolveError } from "./types";
+import { isCanvasMediaMimeType } from "../canvas-media";
 
 type CobaltPickerItem = {
   type?: string;
@@ -235,17 +236,6 @@ export async function resolveWithCobalt(
   throw new MediaResolveError("Cobalt did not return downloadable media.", 422);
 }
 
-const COBALT_MEDIA_TYPES = new Set([
-  "image/avif",
-  "image/gif",
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "video/mp4",
-  "video/webm",
-  "video/quicktime",
-]);
-
 export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
   const endpoint = cobaltEndpoint();
   let url: URL;
@@ -284,7 +274,7 @@ export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
     ?.split(";")[0]
     ?.trim()
     .toLowerCase();
-  if (!mimeType || !COBALT_MEDIA_TYPES.has(mimeType)) {
+  if (!isCanvasMediaMimeType(mimeType)) {
     response.destroy();
     throw new MediaResolveError(
       "Cobalt did not return a supported image or video.",
@@ -304,16 +294,5 @@ export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
   console.log(
     `[cobalt] ${mb.toFixed(1)} MB in ${secs.toFixed(1)} s (${(mb / secs).toFixed(2)} MB/s)`,
   );
-  return { buffer, mimeType: mimeType as keyof typeof IMAGE_SAFE };
+  return { buffer, mimeType };
 }
-
-const IMAGE_SAFE = {
-  "image/avif": true,
-  "image/gif": true,
-  "image/jpeg": true,
-  "image/png": true,
-  "image/webp": true,
-  "video/mp4": true,
-  "video/webm": true,
-  "video/quicktime": true,
-} as const;
