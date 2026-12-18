@@ -88,8 +88,8 @@ import UserAvatar from "../components/UserAvatar";
 import ProjectLastViewed from "../projects/ProjectLastViewed";
 import { useSidebarPreference } from "./useSidebarPreference";
 import type {
-  FrameSettings,
-  FrameSettingsUpdate,
+  LayoutSettings,
+  LayoutSettingsUpdate,
 } from "../components/sidebar/types";
 
 const iconClass = "stroke-[1.5]  text-white";
@@ -362,6 +362,7 @@ type CanvasShape =
       width: number;
       height: number;
       fill?: string;
+      aspectLocked?: boolean;
       x: number;
       y: number;
     }
@@ -384,6 +385,9 @@ type CanvasImage = {
   createdAt: string;
   x: number;
   y: number;
+  width: number | null;
+  height: number | null;
+  aspectLocked: boolean;
   signedUrl: string;
   sourceFile?: File;
 };
@@ -419,6 +423,9 @@ type CanvasImageRow = {
   file_size: number | null;
   x: number;
   y: number;
+  width?: number | null;
+  height?: number | null;
+  aspect_locked?: boolean;
   created_at: string;
 };
 
@@ -471,6 +478,87 @@ function getCanvasFrameBounds(
   };
 }
 
+function getCanvasResizeBounds(
+  drag: Extract<CanvasDrag, { kind: "resize" }>,
+  clientX: number,
+  clientY: number,
+) {
+  const deltaX = (clientX - drag.startX) / drag.startZoom;
+  const deltaY = (clientY - drag.startY) / drag.startZoom;
+  const horizontalDirection = drag.handle.includes("w")
+    ? -1
+    : drag.handle.includes("e")
+      ? 1
+      : 0;
+  const verticalDirection = drag.handle.includes("n")
+    ? -1
+    : drag.handle.includes("s")
+      ? 1
+      : 0;
+  let width = drag.width;
+  let height = drag.height;
+  let roundDimensions = true;
+
+  if (drag.aspectLocked) {
+    if (horizontalDirection !== 0 && verticalDirection !== 0) {
+      const widthScale =
+        1 + (horizontalDirection * deltaX) / drag.width;
+      const heightScale = 1 + (verticalDirection * deltaY) / drag.height;
+      const requestedScale =
+        Math.abs(widthScale - 1) >= Math.abs(heightScale - 1)
+          ? widthScale
+          : heightScale;
+      const minScale = Math.max(1 / drag.width, 1 / drag.height);
+      const scale = Math.max(minScale, requestedScale);
+      if (Math.abs(widthScale - 1) >= Math.abs(heightScale - 1)) {
+        width = Math.max(1, Math.round(drag.width * scale));
+        height = (width * drag.height) / drag.width;
+      } else {
+        height = Math.max(1, Math.round(drag.height * scale));
+        width = (height * drag.width) / drag.height;
+      }
+      roundDimensions = false;
+    } else if (horizontalDirection !== 0) {
+      const requestedScale =
+        (drag.width + horizontalDirection * deltaX) / drag.width;
+      const minScale = Math.max(1 / drag.width, 1 / drag.height);
+      width = Math.max(1, Math.round(drag.width * Math.max(minScale, requestedScale)));
+      height = (width * drag.height) / drag.width;
+      roundDimensions = false;
+    } else {
+      const requestedScale =
+        (drag.height + verticalDirection * deltaY) / drag.height;
+      const minScale = Math.max(1 / drag.width, 1 / drag.height);
+      height = Math.max(1, Math.round(drag.height * Math.max(minScale, requestedScale)));
+      width = (height * drag.width) / drag.height;
+      roundDimensions = false;
+    }
+  } else {
+    if (horizontalDirection !== 0) {
+      width = Math.max(1, drag.width + horizontalDirection * deltaX);
+    }
+    if (verticalDirection !== 0) {
+      height = Math.max(1, drag.height + verticalDirection * deltaY);
+    }
+  }
+
+  if (roundDimensions) {
+    width = Math.max(1, Math.round(width));
+    height = Math.max(1, Math.round(height));
+  }
+
+  return {
+    x:
+      drag.itemX +
+      (horizontalDirection * (width - drag.width)) / 2,
+    y:
+      drag.itemY +
+      (verticalDirection * (height - drag.height)) / 2,
+    width,
+    height,
+  };
+}
+
 function normalizeCanvasItemOrder(
   order: string[],
   shapes: CanvasShape[],
@@ -500,20 +588,23 @@ function normalizeCanvasItemOrder(
 }
 
 const CANVAS_IMAGE_COLUMNS =
-  "id, storage_path, storage_provider, source_url, file_name, mime_type, file_size, x, y, created_at";
+  "id, storage_path, storage_provider, source_url, file_name, mime_type, file_size, x, y, width, height, aspect_locked, created_at";
 
 function toCanvasImage(row: CanvasImageRow, signedUrl: string): CanvasImage {
   return {
     id: row.id,
     storageProvider: row.storage_provider,
     storagePath: row.storage_path,
-    sourceUrl: row.source_url,
+    sourceUrl: row.source_url ?? null,
     fileName: row.file_name,
     fileSize: row.file_size,
     mimeType: row.mime_type,
     createdAt: row.created_at,
     x: row.x,
     y: row.y,
+    width: row.width ?? null,
+    height: row.height ?? null,
+    aspectLocked: row.aspect_locked ?? false,
     signedUrl,
   };
 }
@@ -529,6 +620,9 @@ function toCanvasImageRow(image: CanvasImage) {
     file_size: image.fileSize,
     x: image.x,
     y: image.y,
+    width: image.width,
+    height: image.height,
+    aspect_locked: image.aspectLocked,
     created_at: image.createdAt,
   };
 }
@@ -552,15 +646,88 @@ type CanvasDrag = {
 } & (
   | { kind: "pan"; panX: number; panY: number }
   | { kind: "shape"; shapeId: number; shapeX: number; shapeY: number }
-  | { kind: "image"; imageId: string; imageX: number; imageY: number }
+  | {
+      kind: "image";
+      imageId: string;
+      imageX: number;
+      imageY: number;
+      imageBounds: CanvasAlignmentBounds;
+      alignmentTargets: CanvasAlignmentBounds[];
+    }
+  | {
+      kind: "resize";
+      itemType: "frame" | "image";
+      itemId: string;
+      handle: CanvasResizeHandle;
+      itemX: number;
+      itemY: number;
+      startZoom: number;
+      width: number;
+      height: number;
+      initialWidth: number | null;
+      initialHeight: number | null;
+      aspectLocked: boolean;
+    }
   | { kind: "frame"; startPosition: { x: number; y: number } }
 );
+
+type CanvasResizeHandle =
+  | "nw"
+  | "n"
+  | "ne"
+  | "e"
+  | "se"
+  | "s"
+  | "sw"
+  | "w";
+
+type CanvasAlignmentBounds = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
+
+type CanvasGapMeasurement = {
+  direction: "horizontal" | "vertical";
+  start: number;
+  end: number;
+  coordinate: number;
+  distance: number;
+  isEqual: boolean;
+};
+
+type CanvasAlignmentGuides = {
+  vertical: number | null;
+  horizontal: number | null;
+  gaps: CanvasGapMeasurement[];
+};
 
 type CanvasFrameBounds = {
   x: number;
   y: number;
   width: number;
   height: number;
+};
+
+type CanvasImportJobInput =
+  | {
+      kind: "files";
+      label: string;
+      files: File[];
+      position: { x: number; y: number };
+    }
+  | {
+      kind: "url";
+      label: string;
+      url: string;
+      position: { x: number; y: number };
+    };
+
+type CanvasImportJob = CanvasImportJobInput & {
+  id: number;
+  status: "queued" | "failed";
+  error?: string;
 };
 
 type CanvasContextMenu = {
@@ -1351,11 +1518,12 @@ function getCanvasErrorDetails(error: unknown) {
   };
 }
 
-function isMissingCanvasImageSourceColumn(error: unknown) {
+function getMissingCanvasImageColumns(error: unknown) {
   const { code, message } = getCanvasErrorDetails(error);
-  return (
-    ["42703", "PGRST204"].includes(code) &&
-    message.toLowerCase().includes("source_url")
+  if (!["42703", "PGRST204"].includes(code)) return [];
+  const lowerMessage = message.toLowerCase();
+  return ["source_url", "width", "height", "aspect_locked"].filter((column) =>
+    lowerMessage.includes(column),
   );
 }
 
@@ -1376,6 +1544,14 @@ function getCanvasImageErrorMessage(error: unknown) {
     message.toLowerCase().includes("source_url")
   ) {
     return `Link imports are not set up. Run ${CANVAS_IMAGE_SOURCES_MIGRATION} in your Supabase SQL Editor.`;
+  }
+  if (
+    ["42703", "PGRST204"].includes(code) &&
+    ["width", "height", "aspect_locked"].some((column) =>
+      message.toLowerCase().includes(column),
+    )
+  ) {
+    return `Image resizing is not set up. Run ${CANVAS_IMAGE_LAYOUT_MIGRATION} in your Supabase SQL Editor.`;
   }
   if (
     code === "23514" &&
@@ -1443,7 +1619,22 @@ function getCanvasStateErrorMessage(error: unknown) {
 
 const panelClass =
   "absolute flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white";
+const CANVAS_RESIZE_HANDLES: {
+  id: CanvasResizeHandle;
+  cursor: string;
+  position: string;
+}[] = [
+  { id: "nw", cursor: "nwse-resize", position: "left-0 top-0 -translate-x-1/2 -translate-y-1/2" },
+  { id: "n", cursor: "ns-resize", position: "left-1/2 top-0 -translate-x-1/2 -translate-y-1/2" },
+  { id: "ne", cursor: "nesw-resize", position: "right-0 top-0 translate-x-1/2 -translate-y-1/2" },
+  { id: "e", cursor: "ew-resize", position: "right-0 top-1/2 translate-x-1/2 -translate-y-1/2" },
+  { id: "se", cursor: "nwse-resize", position: "bottom-0 right-0 translate-x-1/2 translate-y-1/2" },
+  { id: "s", cursor: "ns-resize", position: "bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2" },
+  { id: "sw", cursor: "nesw-resize", position: "bottom-0 left-0 -translate-x-1/2 translate-y-1/2" },
+  { id: "w", cursor: "ew-resize", position: "left-0 top-1/2 -translate-x-1/2 -translate-y-1/2" },
+];
 const CANVAS_GRID_SIZE = 24;
+const CANVAS_ALIGNMENT_THRESHOLD = 6;
 const MIN_CANVAS_ZOOM = 0.01;
 const MAX_CANVAS_ZOOM = 2;
 const CANVAS_ZOOM_STEP = 0.1;
@@ -1458,6 +1649,8 @@ const CANVAS_IMAGE_MIGRATION =
   "supabase/migrations/20261213100000_project_inspiration_images.sql";
 const CANVAS_IMAGE_DETAILS_MIGRATION =
   "supabase/migrations/20261213114000_canvas_image_details.sql";
+const CANVAS_IMAGE_LAYOUT_MIGRATION =
+  "supabase/migrations/20261217183000_canvas_image_layout.sql";
 const CANVAS_VIDEO_MIGRATION =
   "supabase/migrations/20261213160000_canvas_video_media.sql";
 const CANVAS_MEDIA_R2_MIGRATION =
@@ -1683,6 +1876,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [canvasShapes, setCanvasShapes] = useState<CanvasShape[]>([]);
   const [canvasImages, setCanvasImagesState] = useState<CanvasImage[]>([]);
   const canvasImagesRef = useRef<CanvasImage[]>([]);
+  const canvasImageSelectColumnsRef = useRef(CANVAS_IMAGE_COLUMNS);
+  const pendingCanvasImageLayoutEditRef = useRef<{
+    imageId: string;
+    projectId: string | null;
+    before: CanvasSnapshot;
+  } | null>(null);
+  const canvasImageLayoutSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const canvasImagesLoadedRef = useRef(!isProjectId(projectId));
   const [canvasItemOrder, setCanvasItemOrderState] = useState<string[]>([]);
   const canvasItemOrderRef = useRef<string[]>([]);
@@ -1700,7 +1900,16 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [linkImportUrl, setLinkImportUrl] = useState("");
   const [linkImportError, setLinkImportError] = useState<string | null>(null);
   const [isImportingLink, setIsImportingLink] = useState(false);
-  const importingLinkRef = useRef(false);
+  const [canvasImportJobs, setCanvasImportJobs] = useState<CanvasImportJob[]>(
+    [],
+  );
+  const [activeCanvasImport, setActiveCanvasImport] =
+    useState<CanvasImportJob | null>(null);
+  const [isImportQueueOpen, setIsImportQueueOpen] = useState(false);
+  const canvasImportQueueRef = useRef<CanvasImportJob[]>([]);
+  const canvasImportWorkerRef = useRef(false);
+  const canvasImportJobIdRef = useRef(0);
+  const canvasImportUnmountedRef = useRef(false);
   const [isEditingImageName, setIsEditingImageName] = useState(false);
   const [imageNameDraft, setImageNameDraft] = useState("");
   const [isSavingImageName, setIsSavingImageName] = useState(false);
@@ -1788,20 +1997,42 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           left.title.localeCompare(right.title),
       );
   }, [canvasImages, canvasItemNames, canvasItemOrder, canvasShapes]);
-  const selectedCanvasFrame = useMemo<FrameSettings | null>(() => {
-    if (!selectedCanvasItem?.startsWith("shape:")) return null;
-    const shapeId = Number(selectedCanvasItem.slice("shape:".length));
-    const frame = canvasShapes.find(
-      (shape) => shape.id === shapeId && shape.kind === "Frame",
-    );
-    if (!frame || frame.kind !== "Frame") return null;
+  const selectedCanvasLayout = useMemo<LayoutSettings | null>(() => {
+    if (selectedCanvasItem?.startsWith("shape:")) {
+      const shapeId = Number(selectedCanvasItem.slice("shape:".length));
+      const frame = canvasShapes.find(
+        (shape) => shape.id === shapeId && shape.kind === "Frame",
+      );
+      if (!frame || frame.kind !== "Frame") return null;
 
-    return {
-      width: frame.width,
-      height: frame.height,
-      fill: frame.fill ?? "#ffffff",
-    };
-  }, [canvasShapes, selectedCanvasItem]);
+      return {
+        kind: "frame",
+        width: frame.width,
+        height: frame.height,
+        aspectLocked: frame.aspectLocked ?? false,
+        fill: frame.fill ?? "#ffffff",
+      };
+    }
+
+    if (selectedCanvasItem?.startsWith("image:")) {
+      const imageId = selectedCanvasItem.slice("image:".length);
+      const image = canvasImages.find(
+        (canvasImage) => canvasImage.id === imageId,
+      );
+      if (!image || image.width === null || image.height === null) return null;
+
+      return {
+        kind: "image",
+        width: image.width,
+        height: image.height,
+        aspectLocked: image.aspectLocked,
+      };
+    }
+    return null;
+  }, [canvasImages, canvasShapes, selectedCanvasItem]);
+  const importQueueCount =
+    canvasImportJobs.filter((job) => job.status === "queued").length +
+    Number(Boolean(activeCanvasImport));
   const canvasSearchResults = useMemo(() => {
     const terms = normalizeCanvasSearchText(searchQuery)
       .trim()
@@ -1828,7 +2059,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     string | null
   >(null);
   const canRenameCanvasItems =
-    isProjectId(projectId) && canvasEditableProjectId === projectId;
+    isProjectId(projectId) &&
+    canvasEditableProjectId === projectId &&
+    !isUploadingImages &&
+    !isImportingLink;
   const canvasVideoAutoplay = useSyncExternalStore(
     subscribeToCanvasVideoAutoplay,
     getCanvasVideoAutoplaySnapshot,
@@ -1922,6 +2156,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const deletingCanvasImageIdsRef = useRef(new Set<string>());
   const [isPanning, setIsPanning] = useState(false);
   const [movingCanvasItem, setMovingCanvasItem] = useState<string | null>(null);
+  const [canvasAlignmentGuides, setCanvasAlignmentGuides] =
+    useState<CanvasAlignmentGuides>({
+      vertical: null,
+      horizontal: null,
+      gaps: [],
+    });
   const [canvasGridVisible, setCanvasGridVisible] = useState(false);
   const [canvasGridOpacity, setCanvasGridOpacity] = useState(50);
   const [snapToGrid, setSnapToGrid] = useState(false);
@@ -2224,6 +2464,47 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     },
     [syncCanvasItemOrder],
   );
+
+  useLayoutEffect(() => {
+    if (!selectedCanvasItem?.startsWith("image:")) return;
+    const imageId = selectedCanvasItem.slice("image:".length);
+    const image = canvasImages.find(
+      (canvasImage) => canvasImage.id === imageId,
+    );
+    if (
+      !image ||
+      !image.signedUrl ||
+      (image.width !== null && image.height !== null)
+    ) {
+      return;
+    }
+
+    const element = canvasWorldRef.current?.querySelector<HTMLElement>(
+      `[data-canvas-image-id="${imageId}"]`,
+    );
+    if (!element) return;
+
+    const measure = () => {
+      const bounds = element.getBoundingClientRect();
+      const zoom = Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM);
+      if (bounds.width <= 0 || bounds.height <= 0) return;
+      const width = Math.max(1, Math.round(bounds.width / zoom));
+      const height = Math.max(1, Math.round(bounds.height / zoom));
+      setCanvasImages((images) =>
+        images.map((current) =>
+          current.id === imageId &&
+          (current.width === null || current.height === null)
+            ? { ...current, width, height }
+            : current,
+        ),
+      );
+    };
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, [canvasImages, selectedCanvasItem, setCanvasImages]);
 
   function updateCanvasShapes(
     update: (shapes: CanvasShape[]) => CanvasShape[],
@@ -2683,37 +2964,169 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     );
   }
 
-  function updateSelectedCanvasFrame(update: FrameSettingsUpdate) {
+  function updateSelectedCanvasLayout(update: LayoutSettingsUpdate) {
     if (
       applyingCanvasHistoryRef.current ||
-      !selectedCanvasItem?.startsWith("shape:")
+      isUploadingImages ||
+      isImportingLink
     ) {
       return;
     }
-    const shapeId = Number(selectedCanvasItem.slice("shape:".length));
-    const selectedFrame = canvasStateRef.current.shapes.find(
-      (shape) => shape.id === shapeId && shape.kind === "Frame",
-    );
-    if (!selectedFrame || selectedFrame.kind !== "Frame") return;
+    if (selectedCanvasItem?.startsWith("shape:")) {
+      const shapeId = Number(selectedCanvasItem.slice("shape:".length));
+      const selectedFrame = canvasStateRef.current.shapes.find(
+        (shape) => shape.id === shapeId && shape.kind === "Frame",
+      );
+      if (!selectedFrame || selectedFrame.kind !== "Frame") return;
 
+      const nextFrame = { ...selectedFrame, ...update };
+      if (selectedFrame.aspectLocked && update.width !== undefined && update.height === undefined) {
+        nextFrame.height =
+          (update.width * selectedFrame.height) / selectedFrame.width;
+      } else if (
+        selectedFrame.aspectLocked &&
+        update.height !== undefined &&
+        update.width === undefined
+      ) {
+        nextFrame.width =
+          (update.height * selectedFrame.width) / selectedFrame.height;
+      }
+
+      if (
+        nextFrame.width === selectedFrame.width &&
+        nextFrame.height === selectedFrame.height &&
+        nextFrame.aspectLocked === selectedFrame.aspectLocked &&
+        (nextFrame.fill ?? "#ffffff") === (selectedFrame.fill ?? "#ffffff")
+      ) {
+        return;
+      }
+
+      const before = getCanvasSnapshot();
+      updateCanvasShapes((shapesOnCanvas) =>
+        shapesOnCanvas.map((shape) =>
+          shape.id === selectedFrame.id && shape.kind === "Frame"
+            ? nextFrame
+            : shape,
+        ),
+      );
+      recordCanvasHistory(before, getCanvasSnapshot());
+      return;
+    }
+
+    if (!selectedCanvasItem?.startsWith("image:")) return;
+    const imageId = selectedCanvasItem.slice("image:".length);
+    const image = canvasImagesRef.current.find(
+      (canvasImage) => canvasImage.id === imageId,
+    );
+    if (!image || image.width === null || image.height === null) return;
+
+    const nextImage = { ...image, ...update };
+    if (image.aspectLocked && update.width !== undefined && update.height === undefined) {
+      nextImage.height = (update.width * image.height) / image.width;
+    } else if (
+      image.aspectLocked &&
+      update.height !== undefined &&
+      update.width === undefined
+    ) {
+      nextImage.width = (update.height * image.width) / image.height;
+    }
     if (
-      (update.width === undefined || update.width === selectedFrame.width) &&
-      (update.height === undefined || update.height === selectedFrame.height) &&
-      (update.fill === undefined ||
-        update.fill === (selectedFrame.fill ?? "#ffffff"))
+      nextImage.width === image.width &&
+      nextImage.height === image.height &&
+      nextImage.aspectLocked === image.aspectLocked
     ) {
       return;
     }
 
-    const before = getCanvasSnapshot();
-    updateCanvasShapes((shapesOnCanvas) =>
-      shapesOnCanvas.map((shape) =>
-        shape.id === selectedFrame.id && shape.kind === "Frame"
-          ? { ...shape, ...update }
-          : shape,
-      ),
+    const pending = pendingCanvasImageLayoutEditRef.current;
+    if (!pending || pending.imageId !== image.id) {
+      pendingCanvasImageLayoutEditRef.current = {
+        imageId: image.id,
+        projectId: isProjectId(projectId) ? projectId : null,
+        before: getCanvasSnapshot(),
+      };
+    }
+    setCanvasImages((images) =>
+      images.map((current) => (current.id === image.id ? nextImage : current)),
     );
-    recordCanvasHistory(before, getCanvasSnapshot());
+    if (update.aspectLocked !== undefined) {
+      void commitCanvasImageLayoutEdit();
+    }
+  }
+
+  async function commitCanvasImageLayoutEdit() {
+    const pending = pendingCanvasImageLayoutEditRef.current;
+    if (!pending) return;
+    pendingCanvasImageLayoutEditRef.current = null;
+
+    const image = canvasImagesRef.current.find(
+      (canvasImage) => canvasImage.id === pending.imageId,
+    );
+    const previousImage = pending.before.images.find(
+      (canvasImage) => canvasImage.id === pending.imageId,
+    );
+    if (!image || !previousImage) return;
+    const after = getCanvasSnapshot();
+    if (
+      image.width === previousImage.width &&
+      image.height === previousImage.height &&
+      image.aspectLocked === previousImage.aspectLocked
+    ) {
+      return;
+    }
+
+    if (!pending.projectId) {
+      recordCanvasHistory(pending.before, after);
+      return;
+    }
+
+    const save = canvasImageLayoutSaveQueueRef.current.then(async () => {
+      const { data, error } = await createBrowserSupabaseClient()
+        .from("project_canvas_images")
+        .update({
+          width: image.width,
+          height: image.height,
+          aspect_locked: image.aspectLocked,
+        })
+        .eq("id", image.id)
+        .eq("project_id", pending.projectId)
+        .select("id")
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) {
+        throw new Error("You do not have permission to resize this image.");
+      }
+    });
+    canvasImageLayoutSaveQueueRef.current = save.catch(() => undefined);
+
+    setIsSavingCanvasImagePosition(true);
+    try {
+      await save;
+      recordCanvasHistory(pending.before, after);
+    } catch (error) {
+      console.error("Could not save inspiration image dimensions:", error);
+      setCanvasImages((images) =>
+        images.map((current) =>
+          current.id === image.id &&
+          current.width === image.width &&
+          current.height === image.height &&
+          current.aspectLocked === image.aspectLocked
+            ? {
+                ...current,
+                width: previousImage.width,
+                height: previousImage.height,
+                aspectLocked: previousImage.aspectLocked,
+              }
+            : current,
+        ),
+      );
+      setCanvasError(
+        `Could not save the image layout. ${getCanvasImageErrorMessage(error)}`,
+      );
+    } finally {
+      setIsSavingCanvasImagePosition(false);
+    }
   }
 
   function getDraggedPosition(
@@ -2729,8 +3142,220 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     );
   }
 
+  function getCanvasImageAlignment(
+    drag: Extract<CanvasDrag, { kind: "image" }>,
+    position: { x: number; y: number },
+  ) {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      return {
+        position,
+        guides: { vertical: null, horizontal: null, gaps: [] },
+      };
+    }
+
+    const zoom = Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM);
+    const offsetX = (position.x - drag.imageX) * zoom;
+    const offsetY = (position.y - drag.imageY) * zoom;
+    const movingBounds = {
+      left: drag.imageBounds.left + offsetX,
+      right: drag.imageBounds.right + offsetX,
+      top: drag.imageBounds.top + offsetY,
+      bottom: drag.imageBounds.bottom + offsetY,
+    };
+    const movingX = [
+      movingBounds.left,
+      (movingBounds.left + movingBounds.right) / 2,
+      movingBounds.right,
+    ];
+    const movingY = [
+      movingBounds.top,
+      (movingBounds.top + movingBounds.bottom) / 2,
+      movingBounds.bottom,
+    ];
+    let verticalSnap: {
+      offset: number;
+      coordinate: number;
+      anchorIndex: number;
+    } | null = null;
+    let horizontalSnap: {
+      offset: number;
+      coordinate: number;
+      anchorIndex: number;
+    } | null = null;
+
+    for (const bounds of drag.alignmentTargets) {
+      const targetX = [
+        bounds.left,
+        (bounds.left + bounds.right) / 2,
+        bounds.right,
+      ];
+      const targetY = [
+        bounds.top,
+        (bounds.top + bounds.bottom) / 2,
+        bounds.bottom,
+      ];
+
+      for (let index = 0; index < 3; index += 1) {
+        const xOffset = targetX[index] - movingX[index];
+        if (
+          Math.abs(xOffset) <= CANVAS_ALIGNMENT_THRESHOLD &&
+          (!verticalSnap || Math.abs(xOffset) < Math.abs(verticalSnap.offset))
+        ) {
+          verticalSnap = {
+            offset: xOffset,
+            coordinate: targetX[index],
+            anchorIndex: index,
+          };
+        }
+
+        const yOffset = targetY[index] - movingY[index];
+        if (
+          Math.abs(yOffset) <= CANVAS_ALIGNMENT_THRESHOLD &&
+          (!horizontalSnap ||
+            Math.abs(yOffset) < Math.abs(horizontalSnap.offset))
+        ) {
+          horizontalSnap = {
+            offset: yOffset,
+            coordinate: targetY[index],
+            anchorIndex: index,
+          };
+        }
+      }
+    }
+
+    const canvasBounds = canvas.getBoundingClientRect();
+    const alignedPosition = {
+      x: position.x + (verticalSnap?.offset ?? 0) / zoom,
+      y: position.y + (horizontalSnap?.offset ?? 0) / zoom,
+    };
+    const alignedBounds = {
+      left: movingBounds.left + (verticalSnap?.offset ?? 0),
+      right: movingBounds.right + (verticalSnap?.offset ?? 0),
+      top: movingBounds.top + (horizontalSnap?.offset ?? 0),
+      bottom: movingBounds.bottom + (horizontalSnap?.offset ?? 0),
+    };
+    const getGapMeasurements = (
+      direction: CanvasGapMeasurement["direction"],
+      snap: typeof verticalSnap,
+    ): CanvasGapMeasurement[] => {
+      if (!snap) return [];
+
+      const isHorizontal = direction === "horizontal";
+      const inlineCoordinate = snap.coordinate;
+      const movingInlineAnchors = isHorizontal
+        ? [
+            alignedBounds.top,
+            (alignedBounds.top + alignedBounds.bottom) / 2,
+            alignedBounds.bottom,
+          ]
+        : [
+            alignedBounds.left,
+            (alignedBounds.left + alignedBounds.right) / 2,
+            alignedBounds.right,
+          ];
+      const inlineOrigin = isHorizontal ? canvasBounds.top : canvasBounds.left;
+      const gapItems: {
+        bounds: CanvasAlignmentBounds;
+        isMoving: boolean;
+      }[] = drag.alignmentTargets
+        .filter((bounds) => {
+          const anchors = isHorizontal
+            ? [bounds.top, (bounds.top + bounds.bottom) / 2, bounds.bottom]
+            : [
+                bounds.left,
+                (bounds.left + bounds.right) / 2,
+                bounds.right,
+              ];
+          return (
+            Math.abs(
+              anchors[snap.anchorIndex] - movingInlineAnchors[snap.anchorIndex],
+            ) <= CANVAS_ALIGNMENT_THRESHOLD
+          );
+        })
+        .map((bounds) => ({ bounds, isMoving: false }));
+      gapItems.push({ bounds: alignedBounds, isMoving: true });
+      gapItems.sort((left, right) =>
+        isHorizontal
+          ? left.bounds.left - right.bounds.left
+          : left.bounds.top - right.bounds.top,
+      );
+
+      const gaps: {
+        measurement: CanvasGapMeasurement;
+        touchesMoving: boolean;
+      }[] = [];
+      for (let index = 0; index < gapItems.length - 1; index += 1) {
+        const first = gapItems[index];
+        const next = gapItems[index + 1];
+        const start = isHorizontal ? first.bounds.right : first.bounds.bottom;
+        const end = isHorizontal ? next.bounds.left : next.bounds.top;
+        if (end < start) continue;
+
+        gaps.push({
+          measurement: {
+            direction,
+            start: start - (isHorizontal ? canvasBounds.left : canvasBounds.top),
+            end: end - (isHorizontal ? canvasBounds.left : canvasBounds.top),
+            coordinate: inlineCoordinate - inlineOrigin,
+            distance: Math.round((end - start) / zoom),
+            isEqual: false,
+          },
+          touchesMoving: first.isMoving || next.isMoving,
+        });
+      }
+
+      return gaps
+        .filter(
+          (gap) =>
+            gap.touchesMoving ||
+            gaps.some(
+              (other) =>
+                other.touchesMoving &&
+                other.measurement.distance === gap.measurement.distance,
+            ),
+        )
+        .map((gap) => ({
+          ...gap.measurement,
+          isEqual: gaps.some(
+            (other) =>
+              other !== gap &&
+              other.measurement.distance === gap.measurement.distance,
+          ),
+        }));
+    };
+
+    return {
+      position: alignedPosition,
+      guides: {
+        vertical: verticalSnap
+          ? verticalSnap.coordinate - canvasBounds.left
+          : null,
+        horizontal: horizontalSnap
+          ? horizontalSnap.coordinate - canvasBounds.top
+          : null,
+        gaps: [
+          ...getGapMeasurements("horizontal", horizontalSnap),
+          ...getGapMeasurements("vertical", verticalSnap),
+        ],
+      },
+    };
+  }
+
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (applyingCanvasHistoryRef.current || isImportingLink) return;
+    if (
+      applyingCanvasHistoryRef.current ||
+      isImportingLink ||
+      isUploadingImages ||
+      isSavingCanvasImagePosition
+    ) {
+      return;
+    }
+    setCanvasAlignmentGuides({
+      vertical: null,
+      horizontal: null,
+      gaps: [],
+    });
     if (!event.isPrimary || event.button !== 0) return;
 
     const eventTarget = event.target instanceof Element ? event.target : null;
@@ -2775,6 +3400,85 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         height: 0,
       });
       return;
+    }
+
+    const resizeHandleElement = eventTarget?.closest<HTMLElement>(
+      "[data-canvas-resize-handle]",
+    );
+    const resizeHandleId = resizeHandleElement?.dataset.canvasResizeHandle;
+    const resizeHandleConfig = CANVAS_RESIZE_HANDLES.find(
+      (handle) => handle.id === resizeHandleId,
+    );
+    if (
+      activeTool === "Select" &&
+      resizeHandleId &&
+      resizeHandleConfig
+    ) {
+      const handle = resizeHandleConfig.id;
+      const shapeElement = resizeHandleElement?.closest<HTMLElement>(
+        "[data-canvas-shape-id]",
+      );
+      const shapeId = Number(shapeElement?.dataset.canvasShapeId);
+      const shape = canvasShapes.find(
+        (canvasShape) =>
+          canvasShape.id === shapeId && canvasShape.kind === "Frame",
+      );
+      if (shape && shape.kind === "Frame") {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setSelectedCanvasItem(`shape:${shape.id}`);
+        canvasDragRef.current = {
+          kind: "resize",
+          itemType: "frame",
+          itemId: String(shape.id),
+          handle,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          itemX: shape.x,
+          itemY: shape.y,
+          startZoom: Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM),
+          width: shape.width,
+          height: shape.height,
+          initialWidth: shape.width,
+          initialHeight: shape.height,
+          aspectLocked: shape.aspectLocked ?? false,
+        };
+        setMovingCanvasItem(`shape:${shape.id}`);
+        return;
+      }
+
+      const imageElement = resizeHandleElement?.closest<HTMLElement>(
+        "[data-canvas-image-id]",
+      );
+      const imageId = imageElement?.dataset.canvasImageId;
+      const image = canvasImages.find(
+        (canvasImage) => canvasImage.id === imageId,
+      );
+      const bounds = imageElement?.getBoundingClientRect();
+      if (image && imageElement && bounds && bounds.width > 0 && bounds.height > 0) {
+        const zoom = Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setSelectedCanvasItem(`image:${image.id}`);
+        canvasDragRef.current = {
+          kind: "resize",
+          itemType: "image",
+          itemId: image.id,
+          handle,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          itemX: image.x,
+          itemY: image.y,
+          startZoom: zoom,
+          width: image.width ?? bounds.width / zoom,
+          height: image.height ?? bounds.height / zoom,
+          initialWidth: image.width,
+          initialHeight: image.height,
+          aspectLocked: image.aspectLocked,
+        };
+        setMovingCanvasItem(`image:${image.id}`);
+        return;
+      }
     }
 
     if (activeTool === "Erase") {
@@ -2842,7 +3546,26 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     const image = canvasImages.find(
       (canvasImage) => canvasImage.id === imageId,
     );
-    if (image) {
+    if (image && imageElement) {
+      const bounds = imageElement.getBoundingClientRect();
+      const alignmentTargets = Array.from(
+        canvasWorldRef.current?.querySelectorAll<HTMLElement>(
+          "[data-canvas-image-id], [data-canvas-shape-id]",
+        ) ?? [],
+      ).flatMap((element) => {
+        if (element.dataset.canvasImageId === image.id) return [];
+        const target = element.getBoundingClientRect();
+        return target.width > 0 && target.height > 0
+          ? [
+              {
+                left: target.left,
+                right: target.right,
+                top: target.top,
+                bottom: target.bottom,
+              },
+            ]
+          : [];
+      });
       setSelectedCanvasItem(`image:${image.id}`);
       canvasDragRef.current = {
         kind: "image",
@@ -2852,6 +3575,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         imageId: image.id,
         imageX: image.x,
         imageY: image.y,
+        imageBounds: {
+          left: bounds.left,
+          right: bounds.right,
+          top: bounds.top,
+          bottom: bounds.bottom,
+        },
+        alignmentTargets,
       };
       setMovingCanvasItem(`image:${image.id}`);
       return;
@@ -2901,7 +3631,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   }
 
   function handleCanvasClick(event: ReactMouseEvent<HTMLDivElement>) {
-    if (applyingCanvasHistoryRef.current || isImportingLink) return;
+    if (
+      applyingCanvasHistoryRef.current ||
+      isImportingLink ||
+      isUploadingImages
+    ) {
+      return;
+    }
     if (activeTool !== "Shape") return;
     if (
       event.target instanceof Element &&
@@ -2950,7 +3686,39 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       return;
     }
 
-    const position = getDraggedPosition(drag, event.clientX, event.clientY);
+    if (drag.kind === "resize") {
+      const bounds = getCanvasResizeBounds(
+        drag,
+        event.clientX,
+        event.clientY,
+      );
+      setCanvasAlignmentGuides({
+        vertical: null,
+        horizontal: null,
+        gaps: [],
+      });
+      if (drag.itemType === "frame") {
+        const shapeId = Number(drag.itemId);
+        updateCanvasShapes((shapesOnCanvas) =>
+          shapesOnCanvas.map((shape) =>
+            shape.id === shapeId && shape.kind === "Frame"
+              ? { ...shape, ...bounds }
+              : shape,
+          ),
+        );
+      } else {
+        setCanvasImages((images) =>
+          images.map((image) =>
+            image.id === drag.itemId
+              ? { ...image, ...bounds }
+              : image,
+          ),
+        );
+      }
+      return;
+    }
+
+    let position = getDraggedPosition(drag, event.clientX, event.clientY);
     if (drag.kind === "shape") {
       updateCanvasShapes((shapesOnCanvas) =>
         shapesOnCanvas.map((canvasShape) =>
@@ -2960,6 +3728,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         ),
       );
     } else {
+      const aligned = getCanvasImageAlignment(drag, position);
+      position = aligned.position;
+      setCanvasAlignmentGuides(aligned.guides);
       setCanvasImages((images) =>
         images.map((image) =>
           image.id === drag.imageId ? { ...image, ...position } : image,
@@ -2976,6 +3747,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     canvasDragRef.current = null;
     setIsPanning(false);
     setMovingCanvasItem(null);
+    setCanvasAlignmentGuides({
+      vertical: null,
+      horizontal: null,
+      gaps: [],
+    });
 
     if (canvasElement.hasPointerCapture(pointerId)) {
       canvasElement.releasePointerCapture(pointerId);
@@ -3003,6 +3779,103 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       recordCanvasHistory(before, getCanvasSnapshot());
       setSelectedCanvasItem(`shape:${id}`);
       setActiveTool("Select");
+    } else if (drag.kind === "resize") {
+      const bounds =
+        event.type === "pointercancel"
+          ? {
+              x: drag.itemX,
+              y: drag.itemY,
+              width: drag.width,
+              height: drag.height,
+            }
+          : getCanvasResizeBounds(
+              drag,
+              event.clientX,
+              event.clientY,
+            );
+
+      if (drag.itemType === "frame") {
+        const shapeId = Number(drag.itemId);
+        updateCanvasShapes((shapesOnCanvas) =>
+          shapesOnCanvas.map((shape) =>
+            shape.id === shapeId && shape.kind === "Frame"
+              ? { ...shape, ...bounds }
+              : shape,
+          ),
+        );
+        if (event.type === "pointercancel") return;
+
+        const after = getCanvasSnapshot();
+        const before = {
+          ...after,
+          shapes: after.shapes.map((shape) =>
+            shape.id === shapeId && shape.kind === "Frame"
+              ? {
+                  ...shape,
+                  x: drag.itemX,
+                  y: drag.itemY,
+                  width: drag.width,
+                  height: drag.height,
+                }
+              : shape,
+          ),
+        };
+        if (
+          bounds.x !== drag.itemX ||
+          bounds.y !== drag.itemY ||
+          bounds.width !== drag.width ||
+          bounds.height !== drag.height
+        ) {
+          recordCanvasHistory(before, after);
+        }
+      } else {
+        if (event.type === "pointercancel") {
+          setCanvasImages((images) =>
+            images.map((image) =>
+              image.id === drag.itemId
+                ? {
+                    ...image,
+                    x: drag.itemX,
+                    y: drag.itemY,
+                    width: drag.initialWidth,
+                    height: drag.initialHeight,
+                  }
+                : image,
+            ),
+          );
+          return;
+        }
+
+        setCanvasImages((images) =>
+          images.map((image) =>
+            image.id === drag.itemId ? { ...image, ...bounds } : image,
+          ),
+        );
+
+        const after = getCanvasSnapshot();
+        const before = {
+          ...after,
+          images: after.images.map((image) =>
+            image.id === drag.itemId
+              ? {
+                  ...image,
+                  x: drag.itemX,
+                  y: drag.itemY,
+                  width: drag.initialWidth,
+                  height: drag.initialHeight,
+                }
+              : image,
+          ),
+        };
+        if (
+          bounds.x !== drag.itemX ||
+          bounds.y !== drag.itemY ||
+          bounds.width !== drag.width ||
+          bounds.height !== drag.height
+        ) {
+          await saveCanvasImageResize(drag, bounds, before, after);
+        }
+      }
     } else if (drag.kind === "shape") {
       const position = getDraggedPosition(drag, event.clientX, event.clientY);
       if (position.x !== drag.shapeX || position.y !== drag.shapeY) {
@@ -3022,7 +3895,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         recordCanvasHistory(before, after);
       }
     } else if (drag.kind === "image" && isProjectId(projectId)) {
-      const position = getDraggedPosition(drag, event.clientX, event.clientY);
+      const draggedPosition = getDraggedPosition(
+        drag,
+        event.clientX,
+        event.clientY,
+      );
+      const position = getCanvasImageAlignment(drag, draggedPosition).position;
       if (position.x !== drag.imageX || position.y !== drag.imageY) {
         const after = getCanvasSnapshot();
         after.images = after.images.map((image) =>
@@ -3045,6 +3923,70 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           recordCanvasHistory(before, after);
         }
       }
+    }
+  }
+
+  async function saveCanvasImageResize(
+    drag: Extract<CanvasDrag, { kind: "resize" }>,
+    bounds: { x: number; y: number; width: number; height: number },
+    before: CanvasSnapshot,
+    after: CanvasSnapshot,
+  ) {
+    if (!isProjectId(projectId)) {
+      recordCanvasHistory(before, after);
+      return;
+    }
+
+    setIsSavingCanvasImagePosition(true);
+    const save = canvasImageLayoutSaveQueueRef.current.then(async () => {
+      const { data, error } = await createBrowserSupabaseClient()
+        .from("project_canvas_images")
+        .update({
+          x: bounds.x,
+          y: bounds.y,
+          width: bounds.width,
+          height: bounds.height,
+          aspect_locked: drag.aspectLocked,
+        })
+        .eq("id", drag.itemId)
+        .eq("project_id", projectId)
+        .select("id")
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) {
+        throw new Error("You do not have permission to resize this image.");
+      }
+    });
+    canvasImageLayoutSaveQueueRef.current = save.catch(() => undefined);
+
+    try {
+      await save;
+      recordCanvasHistory(before, after);
+    } catch (error) {
+      console.error("Could not save inspiration image resize:", error);
+      setCanvasImages((images) =>
+        images.map((image) =>
+          image.id === drag.itemId &&
+          image.x === bounds.x &&
+          image.y === bounds.y &&
+          image.width === bounds.width &&
+          image.height === bounds.height
+            ? {
+                ...image,
+                x: drag.itemX,
+                y: drag.itemY,
+                width: drag.initialWidth,
+                height: drag.initialHeight,
+              }
+            : image,
+        ),
+      );
+      setCanvasError(
+        `Could not save the image resize. ${getCanvasImageErrorMessage(error)}`,
+      );
+    } finally {
+      setIsSavingCanvasImagePosition(false);
     }
   }
 
@@ -3101,7 +4043,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           !target ||
           target.fileName !== image.fileName ||
           target.x !== image.x ||
-          target.y !== image.y
+          target.y !== image.y ||
+          target.width !== image.width ||
+          target.height !== image.height ||
+          target.aspectLocked !== image.aspectLocked
         );
       });
 
@@ -3120,7 +4065,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         current &&
         (target.fileName !== current.fileName ||
           target.x !== current.x ||
-          target.y !== current.y)
+          target.y !== current.y ||
+          target.width !== current.width ||
+          target.height !== current.height ||
+          target.aspectLocked !== current.aspectLocked)
       );
     });
     const removedImages = currentImages.filter(
@@ -3327,6 +4275,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   }
 
   function moveSelectedCanvasItem(direction: -1 | 1) {
+    if (
+      applyingCanvasHistoryRef.current ||
+      isUploadingImages ||
+      isImportingLink
+    ) {
+      return false;
+    }
     if (!selectedCanvasItem) return false;
 
     const order = canvasItemOrderRef.current;
@@ -3485,6 +4440,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (
       applyingCanvasHistoryRef.current ||
       isImportingLink ||
+      isUploadingImages ||
       isSavingCanvasImagePosition ||
       isSavingImageName ||
       deletingCanvasImageIdsRef.current.size > 0
@@ -3660,6 +4616,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (
       isSavingImageName ||
       isImportingLink ||
+      isUploadingImages ||
       applyingCanvasHistoryRef.current
     ) {
       return;
@@ -3711,7 +4668,12 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   }
 
   async function deleteCanvasItem(itemKey: string | null) {
-    if (!itemKey || applyingCanvasHistoryRef.current || isImportingLink) {
+    if (
+      !itemKey ||
+      applyingCanvasHistoryRef.current ||
+      isImportingLink ||
+      isUploadingImages
+    ) {
       return;
     }
 
@@ -4073,7 +5035,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           y: entry.position.y,
         })),
       )
-      .select(CANVAS_IMAGE_COLUMNS)
+      .select(canvasImageSelectColumnsRef.current)
       .returns<CanvasImageRow[]>();
 
     if (insertError || !rows) {
@@ -4128,24 +5090,15 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     };
   }
 
-  async function importCanvasImageFromUrl(
+  async function processCanvasImageFromUrl(
     value: string,
-    dropPosition?: { x: number; y: number },
+    basePosition: { x: number; y: number },
   ) {
-    if (importingLinkRef.current) return;
     if (!isProjectId(projectId)) {
       throw new Error("Open a saved project before importing image links.");
     }
     if (!canvasImagesLoadedRef.current) {
       throw new Error("Wait for the canvas media to finish loading.");
-    }
-    if (
-      isUploadingImages ||
-      isSavingCanvasImagePosition ||
-      isSavingImageName ||
-      applyingCanvasHistoryRef.current
-    ) {
-      throw new Error("Wait for the current canvas change to finish.");
     }
 
     const url = parseCanvasHttpsUrl(value);
@@ -4154,113 +5107,92 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       throw new Error(refuseAppsMessage(platform));
     }
 
-    importingLinkRef.current = true;
-    setIsImportingLink(true);
-    setCanvasError(null);
-    setCanvasDuplicateWarning(null);
-    try {
-      const shouldResolve =
-        isSupportedImportPlatform(platform) && !isDirectMediaUrl(url);
-      const mediaItems = shouldResolve
-        ? await resolveCanvasMedia(url.href, projectId)
-        : [{ url: url.href, kind: "image" as const }];
+    const shouldResolve =
+      isSupportedImportPlatform(platform) && !isDirectMediaUrl(url);
+    const mediaItems = shouldResolve
+      ? await resolveCanvasMedia(url.href, projectId)
+      : [{ url: url.href, kind: "image" as const }];
 
-      const before = getCanvasSnapshot();
-      const failures: string[] = [];
-      const basePosition = dropPosition ??
-        getCanvasCenterPosition() ?? { x: 0, y: 0 };
-
-      const downloads = await settleWithConcurrency(
-        mediaItems,
-        CANVAS_MEDIA_PARALLEL_TRANSFERS,
-        (item) =>
-          downloadCanvasImage(
-            parseCanvasHttpsUrl(item.url),
-            projectId,
-            item.fileName,
+    const before = getCanvasSnapshot();
+    const failures: string[] = [];
+    const downloads = await settleWithConcurrency(
+      mediaItems,
+      CANVAS_MEDIA_PARALLEL_TRANSFERS,
+      (item) =>
+        downloadCanvasImage(
+          parseCanvasHttpsUrl(item.url),
+          projectId,
+          item.fileName,
+        ),
+    );
+    const files = downloads.flatMap((result, index) => {
+      if (result.status === "rejected") {
+        console.error("Could not import resolved media item:", result.reason);
+        failures.push(getCanvasImageErrorMessage(result.reason));
+        return [];
+      }
+      return [
+        {
+          file: result.value,
+          sourceUrl: url.href,
+          position: snapCanvasPosition(
+            basePosition.x + index * 32,
+            basePosition.y + index * 32,
           ),
-      );
-      const files = downloads.flatMap((result, index) => {
-        if (result.status === "rejected") {
-          console.error("Could not import resolved media item:", result.reason);
-          failures.push(getCanvasImageErrorMessage(result.reason));
-          return [];
-        }
-        return [
-          {
-            file: result.value,
-            sourceUrl: url.href,
-            position: snapCanvasPosition(
-              basePosition.x + index * 32,
-              basePosition.y + index * 32,
-            ),
-          },
-        ];
-      });
-      const uploadResult =
-        files.length > 0
-          ? await uploadCanvasFiles(projectId, files)
-          : {
-              uploaded: [],
-              failures: [],
-              duplicateCount: 0,
-              incompleteDuplicateCheckCount: 0,
-            };
-      const { uploaded, failures: uploadFailures } = uploadResult;
-      failures.push(...uploadFailures);
-      const importedCount = uploaded.length;
+        },
+      ];
+    });
+    const uploadResult =
+      files.length > 0
+        ? await uploadCanvasFiles(projectId, files)
+        : {
+            uploaded: [],
+            failures: [],
+            duplicateCount: 0,
+            incompleteDuplicateCheckCount: 0,
+          };
+    const { uploaded, failures: uploadFailures } = uploadResult;
+    failures.push(...uploadFailures);
+    const importedCount = uploaded.length;
 
-      if (importedCount > 0) {
-        setCanvasImages((images) => [
-          ...images,
-          ...uploaded.map(({ image, file }) => ({ ...image, sourceFile: file })),
-        ]);
-        recordCanvasHistory(before, getCanvasSnapshot());
-        setSelectedCanvasItem(`image:${uploaded[importedCount - 1].image.id}`);
-      }
-
-      if (failures.length > 0 && importedCount === 0) {
-        throw new Error(failures[0]);
-      }
-      if (failures.length > 0) {
-        setCanvasError(
-          `Imported ${importedCount} of ${mediaItems.length}. ${failures[0]}`,
-        );
-      }
-      const duplicateWarning = getCanvasDuplicateWarning(
-        uploadResult.duplicateCount,
-        uploadResult.incompleteDuplicateCheckCount,
-      );
-      if (duplicateWarning) setCanvasDuplicateWarning(duplicateWarning);
-    } finally {
-      importingLinkRef.current = false;
-      setIsImportingLink(false);
+    if (importedCount > 0) {
+      setCanvasImages((images) => [
+        ...images,
+        ...uploaded.map(({ image, file }) => ({ ...image, sourceFile: file })),
+      ]);
+      recordCanvasHistory(before, getCanvasSnapshot());
+      setSelectedCanvasItem(`image:${uploaded[importedCount - 1].image.id}`);
     }
+
+    if (failures.length > 0 && importedCount === 0) {
+      throw new Error(failures[0]);
+    }
+    if (failures.length > 0) {
+      setCanvasError(
+        `Imported ${importedCount} of ${mediaItems.length}. ${failures[0]}`,
+      );
+    }
+    const duplicateWarning = getCanvasDuplicateWarning(
+      uploadResult.duplicateCount,
+      uploadResult.incompleteDuplicateCheckCount,
+    );
+    if (duplicateWarning) setCanvasDuplicateWarning(duplicateWarning);
   }
 
-  async function uploadCanvasImages(
+  async function processCanvasFileUpload(
     files: File[],
-    dropPosition?: { x: number; y: number },
+    basePosition: { x: number; y: number },
   ) {
-    if (files.length === 0) return;
-    if (applyingCanvasHistoryRef.current || isImportingLink) return;
     if (!isProjectId(projectId)) {
-      setCanvasError("Open a saved project before uploading images.");
-      return;
+      throw new Error("Open a saved project before uploading images.");
     }
     if (!canvasImagesLoadedRef.current) {
-      setCanvasError("Wait for the canvas media to finish loading.");
-      return;
+      throw new Error("Wait for the canvas media to finish loading.");
     }
-    if (isUploadingImages) return;
 
-    setIsUploadingImages(true);
-    setCanvasError(null);
-    setCanvasDuplicateWarning(null);
     const failures: string[] = [];
     let duplicateWarning: string | null = null;
-    const basePosition = dropPosition ??
-      getCanvasCenterPosition() ?? { x: 0, y: 0 };
+    let uploadedCount = 0;
 
     try {
       const before = getCanvasSnapshot();
@@ -4280,6 +5212,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         result.duplicateCount,
         result.incompleteDuplicateCheckCount,
       );
+      uploadedCount = result.uploaded.length;
 
       if (result.uploaded.length > 0) {
         setCanvasImages((images) => [
@@ -4301,8 +5234,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     } catch (error) {
       console.error("Could not upload images:", error);
       failures.push(getCanvasImageErrorMessage(error));
-    } finally {
-      setIsUploadingImages(false);
     }
 
     if (failures.length > 0) {
@@ -4315,18 +5246,204 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       setCanvasError(visibleFailures.join(" "));
     }
     if (duplicateWarning) setCanvasDuplicateWarning(duplicateWarning);
+    if (failures.length > 0 && uploadedCount === 0) {
+      throw new Error(failures[0]);
+    }
   }
+
+  function updateCanvasImportJobs(
+    update: (jobs: CanvasImportJob[]) => CanvasImportJob[],
+  ) {
+    setCanvasImportJobs(update);
+  }
+
+  async function processCanvasImportQueue() {
+    if (canvasImportWorkerRef.current) return;
+    canvasImportWorkerRef.current = true;
+
+    try {
+      while (
+        !canvasImportUnmountedRef.current &&
+        canvasImportQueueRef.current.length > 0
+      ) {
+        const [job, ...remaining] = canvasImportQueueRef.current;
+        canvasImportQueueRef.current = remaining;
+        updateCanvasImportJobs((current) =>
+          current.filter((queuedJob) => queuedJob.id !== job.id),
+        );
+        setActiveCanvasImport(job);
+        setCanvasError(null);
+        setCanvasDuplicateWarning(null);
+        if (job.kind === "files") {
+          setIsUploadingImages(true);
+        } else {
+          setIsImportingLink(true);
+        }
+
+        try {
+          if (job.kind === "files") {
+            await processCanvasFileUpload(job.files, job.position);
+          } else {
+            await processCanvasImageFromUrl(job.url, job.position);
+          }
+        } catch (error) {
+          const message = getCanvasImageErrorMessage(error);
+          console.error(`Could not process canvas import "${job.label}":`, error);
+          setCanvasError(message);
+          updateCanvasImportJobs((current) => [
+            ...current,
+            { ...job, status: "failed", error: message },
+          ]);
+        } finally {
+          setIsUploadingImages(false);
+          setIsImportingLink(false);
+          setActiveCanvasImport(null);
+        }
+      }
+    } finally {
+      canvasImportWorkerRef.current = false;
+    }
+  }
+
+  function enqueueCanvasImport(
+    job: CanvasImportJobInput,
+  ) {
+    const queuedJob: CanvasImportJob = {
+      ...job,
+      id: ++canvasImportJobIdRef.current,
+      status: "queued",
+    };
+    canvasImportQueueRef.current = [
+      ...canvasImportQueueRef.current,
+      queuedJob,
+    ];
+    updateCanvasImportJobs((current) => [...current, queuedJob]);
+    void processCanvasImportQueue();
+  }
+
+  function enqueueCanvasFiles(
+    files: File[],
+    dropPosition?: { x: number; y: number },
+  ) {
+    if (files.length === 0) return;
+    if (!isProjectId(projectId)) {
+      setCanvasError("Open a saved project before uploading images.");
+      return;
+    }
+    if (!canvasImagesLoadedRef.current) {
+      setCanvasError("Wait for the canvas media to finish loading.");
+      return;
+    }
+    if (
+      isSavingCanvasImagePosition ||
+      isSavingImageName ||
+      applyingCanvasHistoryRef.current
+    ) {
+      setCanvasError("Wait for the current canvas change to finish.");
+      return;
+    }
+
+    const position = dropPosition ??
+      getCanvasCenterPosition() ?? { x: 0, y: 0 };
+    const label =
+      files.length === 1 ? files[0].name : `${files.length} files`;
+    enqueueCanvasImport({
+      kind: "files",
+      label,
+      files,
+      position,
+    });
+  }
+
+  function enqueueCanvasUrlImport(
+    value: string,
+    dropPosition?: { x: number; y: number },
+  ) {
+    if (!isProjectId(projectId)) {
+      throw new Error("Open a saved project before importing image links.");
+    }
+    if (!canvasImagesLoadedRef.current) {
+      throw new Error("Wait for the canvas media to finish loading.");
+    }
+    if (
+      isSavingCanvasImagePosition ||
+      isSavingImageName ||
+      applyingCanvasHistoryRef.current
+    ) {
+      throw new Error("Wait for the current canvas change to finish.");
+    }
+
+    const url = parseCanvasHttpsUrl(value);
+    const platform = detectMediaPlatform(url);
+    if (platform.refusesApps) {
+      throw new Error(refuseAppsMessage(platform));
+    }
+
+    const position = dropPosition ??
+      getCanvasCenterPosition() ?? { x: 0, y: 0 };
+    enqueueCanvasImport({
+      kind: "url",
+      label: new URL(url.href).hostname,
+      url: url.href,
+      position,
+    });
+  }
+
+  function removeCanvasImport(jobId: number) {
+    canvasImportQueueRef.current = canvasImportQueueRef.current.filter(
+      (job) => job.id !== jobId,
+    );
+    updateCanvasImportJobs((current) =>
+      current.filter((job) => job.id !== jobId),
+    );
+  }
+
+  function retryCanvasImport(jobId: number) {
+    const failedJob = canvasImportJobs.find(
+      (job) => job.id === jobId && job.status === "failed",
+    );
+    if (!failedJob) return;
+
+    const queuedJob: CanvasImportJob = {
+      ...failedJob,
+      status: "queued",
+      error: undefined,
+    };
+    canvasImportQueueRef.current = [
+      ...canvasImportQueueRef.current,
+      queuedJob,
+    ];
+    updateCanvasImportJobs((current) =>
+      current.map((job) => (job.id === jobId ? queuedJob : job)),
+    );
+    void processCanvasImportQueue();
+  }
+
+  useEffect(() => {
+    canvasImportUnmountedRef.current = false;
+    return () => {
+      canvasImportUnmountedRef.current = true;
+      canvasImportQueueRef.current = [];
+    };
+  }, []);
 
   function handleImageInputChange(event: ReactChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
-    void uploadCanvasImages(files);
+    enqueueCanvasFiles(files);
   }
 
   function addCanvasLinkCard(
     value: string,
     position?: { x: number; y: number },
   ) {
+    if (
+      isUploadingImages ||
+      isImportingLink ||
+      applyingCanvasHistoryRef.current
+    ) {
+      throw new Error("Wait for the current canvas change to finish.");
+    }
     if (!isProjectId(projectId)) {
       throw new Error("Open a saved project before adding links.");
     }
@@ -4367,10 +5484,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
   }
 
-  async function handleLinkImageImport() {
+  function handleLinkImageImport() {
     setLinkImportError(null);
     try {
-      await importCanvasImageFromUrl(linkImportUrl);
+      enqueueCanvasUrlImport(linkImportUrl);
       setLinkImportUrl("");
       setIsLinkImportOpen(false);
     } catch (error) {
@@ -4407,7 +5524,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     const files = Array.from(event.dataTransfer.files);
     if (files.length > 0) {
       event.preventDefault();
-      void uploadCanvasImages(
+      enqueueCanvasFiles(
         files,
         getCanvasPosition(event.clientX, event.clientY) ?? undefined,
       );
@@ -4490,15 +5607,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
 
     if (isSupportedImportPlatform(platform) || isCanvasImageUrl(url)) {
-      void importCanvasImageFromUrl(url.href, position).catch(
-        (error: unknown) => {
-          console.error(
-            "Could not import pasted inspiration media URL:",
-            error,
-          );
-          setCanvasError(getCanvasImageErrorMessage(error));
-        },
-      );
+      try {
+        enqueueCanvasUrlImport(url.href, position);
+      } catch (error) {
+        setCanvasError(getCanvasImageErrorMessage(error));
+      }
       return;
     }
 
@@ -4512,7 +5625,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   }
 
   function handleCanvasKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (applyingCanvasHistoryRef.current) return;
+    if (
+      applyingCanvasHistoryRef.current ||
+      isUploadingImages ||
+      isImportingLink
+    ) {
+      return;
+    }
     const key = event.key.toLowerCase();
     const target = event.target;
     const isEditingText =
@@ -4849,6 +5968,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     async function loadCanvasImages() {
       try {
         const client = createBrowserSupabaseClient();
+        canvasImageSelectColumnsRef.current = CANVAS_IMAGE_COLUMNS;
         const { data: images, error } = await client
           .from("project_canvas_images")
           .select(CANVAS_IMAGE_COLUMNS)
@@ -4858,48 +5978,54 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           .returns<CanvasImageRow[]>();
 
         let canvasImages = images;
-        if (isMissingCanvasImageSourceColumn(error)) {
-          const missingSource = isMissingCanvasImageSourceColumn(error);
-          const legacyColumns = [
-            "id",
-            "storage_path",
-            "storage_provider",
-            missingSource ? null : "source_url",
-            "file_name",
-            "mime_type",
-            "file_size",
-            "x",
-            "y",
-            "created_at",
-          ]
-            .filter(Boolean)
+        const missingColumns = new Set<string>();
+        let columnError = error;
+        while (columnError) {
+          const newlyMissingColumns = getMissingCanvasImageColumns(
+            columnError,
+          ).filter((column) => !missingColumns.has(column));
+          if (newlyMissingColumns.length === 0) throw columnError;
+          newlyMissingColumns.forEach((column) => missingColumns.add(column));
+
+          const compatibleColumns = CANVAS_IMAGE_COLUMNS.split(", ")
+            .filter((column) => !missingColumns.has(column))
             .join(", ");
-          const { data: legacyImages, error: legacyError } = await client
-            .from("project_canvas_images")
-            .select(legacyColumns)
-            .eq("project_id", projectId)
-            .order("created_at", { ascending: true })
-            .order("id", { ascending: true })
-            .returns<CanvasImageRow[]>();
-          if (legacyError) throw legacyError;
-          if (!legacyImages) {
-            throw new Error("Could not retrieve project inspiration images.");
+          canvasImageSelectColumnsRef.current = compatibleColumns;
+          const { data: compatibleImages, error: compatibleError } =
+            await client
+              .from("project_canvas_images")
+              .select(compatibleColumns)
+              .eq("project_id", projectId)
+              .order("created_at", { ascending: true })
+              .order("id", { ascending: true })
+              .returns<CanvasImageRow[]>();
+          if (compatibleError) {
+            columnError = compatibleError;
+            continue;
           }
-          canvasImages = legacyImages.map((image) => ({
-            ...image,
-            source_url: image.source_url ?? null,
-          }));
-          if (active) {
-            const missingMigrations = [missingSource && CANVAS_IMAGE_SOURCES_MIGRATION].filter(
-              Boolean,
-            );
-            setCanvasError(`Existing images are shown, but apply ${missingMigrations.join(" and ")} in Supabase to enable all canvas features.`);
-          }
-        } else if (error) {
-          throw error;
+          canvasImages = compatibleImages;
+          columnError = null;
         }
         if (!canvasImages) {
           throw new Error("Could not retrieve project inspiration images.");
+        }
+        canvasImages = canvasImages.map((image) => ({
+          ...image,
+          source_url: image.source_url ?? null,
+          width: image.width ?? null,
+          height: image.height ?? null,
+          aspect_locked: image.aspect_locked ?? false,
+        }));
+        const missingMigrations = [
+          missingColumns.has("source_url") && CANVAS_IMAGE_SOURCES_MIGRATION,
+          ["width", "height", "aspect_locked"].some((column) =>
+            missingColumns.has(column),
+          ) && CANVAS_IMAGE_LAYOUT_MIGRATION,
+        ].filter((migration): migration is string => Boolean(migration));
+        if (active && missingMigrations.length > 0) {
+          setCanvasError(
+            `Existing images are shown, but apply ${missingMigrations.join(" and ")} in Supabase to enable all canvas features.`,
+          );
         }
 
         // Sign every stored file with one request per provider. A failure only
@@ -5098,11 +6224,20 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         onDrop={handleCanvasDrop}
         onPaste={handleCanvasPaste}
         onPointerCancel={finishCanvasPan}
-        onLostPointerCapture={() => {
+        onLostPointerCapture={(event) => {
+          if (canvasDragRef.current?.pointerId === event.pointerId) {
+            void finishCanvasPan(event);
+            return;
+          }
           canvasDragRef.current = null;
           setIsPanning(false);
           setMovingCanvasItem(null);
           setFrameDrawPreview(null);
+          setCanvasAlignmentGuides({
+            vertical: null,
+            horizontal: null,
+            gaps: [],
+          });
         }}
         onKeyDown={handleCanvasKeyDown}
         className={`absolute inset-0 z-0 touch-none select-none overflow-hidden outline-none ${
@@ -5217,6 +6352,23 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   <div className="pointer-events-none absolute left-0 top-0 -translate-y-full pb-1 text-[10px] font-medium text-zinc-400">
                     {shape.name} · {shape.width} × {shape.height}
                   </div>
+                  {activeTool === "Select" &&
+                    selectedCanvasItem === `shape:${id}` &&
+                    CANVAS_RESIZE_HANDLES.map((handle) => (
+                      <button
+                        key={handle.id}
+                        type="button"
+                        aria-label={`Resize frame from ${handle.id}`}
+                        data-canvas-resize-handle={handle.id}
+                        className={`pointer-events-auto absolute z-10 h-2.5 w-2.5 rounded-[1px] border border-white bg-sky-500 p-0 shadow-sm ${handle.position}`}
+                        style={{
+                          cursor: handle.cursor,
+                          width: 8 / canvasZoom,
+                          height: 8 / canvasZoom,
+                          borderWidth: 1 / canvasZoom,
+                        }}
+                      />
+                    ))}
                 </div>
               );
             }
@@ -5261,41 +6413,72 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
               </div>
             );
           })}
-          {canvasImages.map((image) => (
-            <div
-              key={image.id}
-              data-canvas-image-id={image.id}
-              role="group"
-              aria-label={`Image ${image.fileName}`}
-              className={`pointer-events-auto absolute w-fit -translate-x-1/2 -translate-y-1/2 ${
-                activeTool === "Frame"
-                  ? "cursor-crosshair"
-                  : activeTool === "Erase"
-                    ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
-                    : movingCanvasItem === `image:${image.id}`
-                      ? "cursor-grabbing"
-                      : selectedCanvasItem === `image:${image.id}`
-                        ? "cursor-move ring-2 ring-sky-500"
-                        : "cursor-move"
-              }`}
-              style={{
-                left: `calc(50% + ${image.x}px)`,
-                top: `calc(50% + ${image.y}px)`,
-                zIndex: canvasItemZIndex.get(`image:${image.id}`) ?? 0,
-              }}
-              title="Right-click to view image details"
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                setImageDetails(image);
-              }}
-            >
+          {canvasImages.map((image) => {
+            const hasCustomSize =
+              image.width !== null && image.height !== null;
+            const mediaSizeStyle = hasCustomSize
+              ? {
+                  width: "100%",
+                  height: "100%",
+                  maxWidth: "none",
+                  maxHeight: "none",
+                  objectFit: "fill" as const,
+                }
+              : { maxHeight: "32rem", maxWidth: "min(80vw, 32rem)" };
+
+            return (
+              <div
+                key={image.id}
+                data-canvas-image-id={image.id}
+                role="group"
+                aria-label={`Image ${image.fileName}`}
+                className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 ${
+                  hasCustomSize ? "" : "w-fit"
+                } ${
+                  activeTool === "Frame"
+                    ? "cursor-crosshair"
+                    : activeTool === "Erase"
+                      ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
+                      : movingCanvasItem === `image:${image.id}`
+                        ? "cursor-grabbing"
+                        : selectedCanvasItem === `image:${image.id}`
+                          ? "cursor-move ring-2 ring-sky-500"
+                          : "cursor-move"
+                }`}
+                style={{
+                  left: `calc(50% + ${image.x}px)`,
+                  top: `calc(50% + ${image.y}px)`,
+                  width: image.width ?? undefined,
+                  height: image.height ?? undefined,
+                  zIndex: canvasItemZIndex.get(`image:${image.id}`) ?? 0,
+                }}
+                title="Right-click to view image details"
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setImageDetails(image);
+                }}
+              >
               {!image.signedUrl ? (
-                <div className="flex h-32 w-48 items-center justify-center bg-zinc-200/80 px-3 text-center text-xs font-semibold text-black/50 dark:bg-zinc-800/80 dark:text-white/50">
+                <div
+                  className="flex items-center justify-center bg-zinc-200/80 px-3 text-center text-xs font-semibold text-black/50 dark:bg-zinc-800/80 dark:text-white/50"
+                  style={
+                    hasCustomSize
+                      ? { width: "100%", height: "100%" }
+                      : { width: 192, height: 128 }
+                  }
+                >
                   Preview unavailable
                 </div>
               ) : image.mimeType && isCanvasVideoType(image.mimeType) ? (
-                <div className="relative h-fit w-fit">
+                <div
+                  className="relative h-fit w-fit"
+                  style={
+                    hasCustomSize
+                      ? { width: "100%", height: "100%" }
+                      : undefined
+                  }
+                >
                   <video
                     src={image.signedUrl}
                     aria-label={image.fileName}
@@ -5313,10 +6496,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                       updateCanvasVideoPlayingState(image.id, false)
                     }
                     className="pointer-events-auto block h-auto w-auto bg-zinc-200/80 object-contain dark:bg-zinc-800/80"
-                    style={{
-                      maxHeight: "32rem",
-                      maxWidth: "min(80vw, 32rem)",
-                    }}
+                    style={mediaSizeStyle}
                   />
                   <button
                     type="button"
@@ -5347,17 +6527,37 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   loading="lazy"
                   decoding="async"
                   className="pointer-events-none block h-auto w-auto bg-zinc-200/80 object-contain dark:bg-zinc-800/80"
-                  style={{ maxHeight: "32rem", maxWidth: "min(80vw, 32rem)" }}
+                  style={mediaSizeStyle}
                 />
               )}
+              {activeTool === "Select" &&
+                selectedCanvasItem === `image:${image.id}` &&
+                CANVAS_RESIZE_HANDLES.map((handle) => (
+                  <button
+                    key={handle.id}
+                    type="button"
+                    aria-label={`Resize image from ${handle.id}`}
+                    data-canvas-resize-handle={handle.id}
+                    className={`pointer-events-auto absolute z-10 h-2.5 w-2.5 rounded-[1px] border border-white bg-sky-500 p-0 shadow-sm ${handle.position}`}
+                    style={{
+                      cursor: handle.cursor,
+                      width: 8 / canvasZoom,
+                      height: 8 / canvasZoom,
+                      borderWidth: 1 / canvasZoom,
+                    }}
+                  />
+                ))}
               <span
                 className="pointer-events-none absolute hidden left-0 top-full mt-1 block truncate text-[11px] mute font-semibold dark:text-zinc-300"
-                style={{ maxWidth: "min(80vw, 32rem)" }}
+                style={{
+                  maxWidth: image.width ?? "min(80vw, 32rem)",
+                }}
               >
                 {image.fileName}
               </span>
-            </div>
-          ))}
+              </div>
+            );
+          })}
           {frameDrawPreview && (
             <div
               aria-hidden="true"
@@ -5381,6 +6581,58 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           visible={canvasRulersVisible}
           labelsVisible={canvasRulerLabelsVisible}
         />
+        {canvasAlignmentGuides.vertical !== null && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 w-px bg-red-500"
+            style={{ left: canvasAlignmentGuides.vertical, zIndex: 35 }}
+          />
+        )}
+        {canvasAlignmentGuides.horizontal !== null && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 right-0 h-px bg-red-500"
+            style={{ top: canvasAlignmentGuides.horizontal, zIndex: 35 }}
+          />
+        )}
+        {canvasAlignmentGuides.gaps.map((gap, index) => {
+          const isHorizontal = gap.direction === "horizontal";
+          const distance = gap.end - gap.start;
+          const label = gap.isEqual
+            ? `Equal spacing: ${gap.distance} pixels`
+            : `Gap: ${gap.distance} pixels`;
+
+          return (
+            <div
+              key={`${gap.direction}-${gap.start}-${gap.end}-${index}`}
+              aria-hidden="true"
+              className="pointer-events-none absolute"
+              style={{
+                left: isHorizontal ? gap.start : gap.coordinate,
+                top: isHorizontal ? gap.coordinate : gap.start,
+                width: isHorizontal ? Math.max(distance, 1) : 1,
+                height: isHorizontal ? 1 : Math.max(distance, 1),
+                zIndex: 36,
+              }}
+              title={label}
+            >
+              <span
+                className={`absolute bg-red-500 ${
+                  isHorizontal
+                    ? "left-0 top-1/2 h-px w-full -translate-y-1/2"
+                    : "left-1/2 top-0 h-full w-px -translate-x-1/2"
+                }`}
+              />
+              <span
+                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded px-1 py-0.5 text-[10px] font-semibold leading-none text-white ${
+                  gap.isEqual ? "bg-red-600" : "bg-zinc-900/90"
+                }`}
+              >
+                {gap.distance}px
+              </span>
+            </div>
+          );
+        })}
         {canvasContextMenu && (
           <div
             ref={canvasContextMenuRef}
@@ -5485,6 +6737,82 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           </div>,
           document.body,
         )}
+      {(activeCanvasImport || canvasImportJobs.length > 0) && (
+        <section
+          aria-label="Canvas import queue"
+          className="absolute right-2 top-14 opacity-0 z-40 w-fit rounded-xl border border-black/10 bg-white text-xs text-black shadow-xl"
+        >
+          <button
+            type="button"
+            aria-expanded={isImportQueueOpen}
+            onClick={() => setIsImportQueueOpen((open) => !open)}
+            className="flex h-9 w-full items-center justify-between gap-2 rounded-xl px-3 text-left font-semibold hover:bg-black/5"
+          >
+            <span className="rounded-full bg-black/10 px-2 py-0.5">
+              {importQueueCount}
+              {canvasImportJobs.some((job) => job.status === "failed") &&
+                ` · ${canvasImportJobs.filter((job) => job.status === "failed").length} failed`}
+            </span>
+          </button>
+          {isImportQueueOpen && (
+            <ul
+              id="canvas-import-queue-list"
+              className="max-h-64 space-y-1 hidden overflow-y-auto border-t border-black/10 p-2"
+            >
+              {activeCanvasImport && (
+                <li
+                  role="status"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-black/5 px-2 py-2"
+                >
+                  <span className="min-w-0 truncate">
+                    Importing {activeCanvasImport.label}
+                  </span>
+                  <span className="shrink-0 text-black/50">Active</span>
+                </li>
+              )}
+              {canvasImportJobs.map((job) => (
+                <li
+                  key={job.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-black/5 px-2 py-2"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate">{job.label}</span>
+                    <span
+                      className={
+                        job.status === "failed"
+                          ? "text-red-600"
+                          : "text-black/50"
+                      }
+                    >
+                      {job.status === "failed" ? job.error : "Queued"}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 gap-1">
+                    {job.status === "failed" && (
+                      <button
+                        type="button"
+                        aria-label={`Retry ${job.label}`}
+                        onClick={() => retryCanvasImport(job.id)}
+                        className="rounded px-1.5 py-1 font-semibold hover:bg-black/10"
+                      >
+                        Retry
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${job.label} from import queue`}
+                      onClick={() => removeCanvasImport(job.id)}
+                      className="rounded px-1.5 py-1 font-semibold hover:bg-black/10"
+                    >
+                      Remove
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       {!hasCanvasContent && (
         <div
           aria-hidden="true"
@@ -5707,15 +7035,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                 title={
                   !isProjectId(projectId)
                     ? "Open a project to add links or images"
-                    : isImportingLink || isUploadingImages
-                      ? "Wait for the current image operation to finish"
-                      : "Add a link card or import an image"
+                    : "Add a link card or import an image"
                 }
-                disabled={
-                  !isProjectId(projectId) ||
-                  isImportingLink ||
-                  isUploadingImages
-                }
+                disabled={!isProjectId(projectId)}
                 className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-40`}
                 onClick={() => {
                   setActiveTool("Select");
@@ -5736,17 +7058,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                 title={
                   !isProjectId(projectId)
                     ? "Open a project to upload images"
-                    : isUploadingImages
-                      ? "Uploading images..."
-                      : isImportingLink
-                        ? "Wait for the current image operation to finish"
-                        : "Add images"
+                    : "Add images to the import queue"
                 }
-                disabled={
-                  !isProjectId(projectId) ||
-                  isUploadingImages ||
-                  isImportingLink
-                }
+                disabled={!isProjectId(projectId)}
                 className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-40`}
                 onClick={() => {
                   setActiveTool("Select");
@@ -5832,8 +7146,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                         isImportingLink ||
                         isSavingImageName ||
                         isSavingCanvasImagePosition ||
-                        pendingCanvasImageDeletes > 0 ||
-                        deletingCanvasImageIdsRef.current.size > 0)) ||
+                        pendingCanvasImageDeletes > 0)) ||
                     (label === "Bring forward" &&
                       (selectedCanvasItemOrderIndex < 0 ||
                         selectedCanvasItemOrderIndex >=
@@ -6017,8 +7330,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         onSelectSearchResult={focusCanvasSearchResult}
         onRenameFolder={renameCanvasFolder}
         onRenameLayer={renameCanvasLayer}
-        selectedFrame={selectedCanvasFrame}
-        onUpdateFrame={updateSelectedCanvasFrame}
+        selectedLayout={selectedCanvasLayout}
+        onUpdateLayout={updateSelectedCanvasLayout}
+        onCommitLayout={() => void commitCanvasImageLayoutEdit()}
       />
 
       <div
@@ -6160,7 +7474,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       </Suspense>
       {isLinkImportOpen && (
         <AnimatedModal
-          closeDisabled={isImportingLink}
           onClose={() => {
             setIsLinkImportOpen(false);
             setLinkImportError(null);
@@ -6189,7 +7502,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   placeholder="https://www.behance.net/gallery/..."
                   value={linkImportUrl}
                   required
-                  disabled={isImportingLink || isClosing}
+                  disabled={isClosing}
                   onChange={(event) => {
                     setLinkImportUrl(event.target.value);
                     setLinkImportError(null);
@@ -6213,19 +7526,17 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                 <button
                   type="button"
                   disabled={
-                    isImportingLink || isClosing || !linkImportUrl.trim()
+                    isClosing || !linkImportUrl.trim()
                   }
                   onClick={() => void handleLinkImageImport()}
                   className="mt-3 h-8 w-full rounded border border-black/10 bg-white px-2 text-xs font-semibold text-black hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {isImportingLink
-                    ? "Importing media..."
-                    : "Import media instead"}
+                  Add to import queue
                 </button>
                 <div className="mt-2 flex w-full justify-between gap-1 pt-1">
                   <button
                     type="button"
-                    disabled={isImportingLink || isClosing}
+                    disabled={isClosing}
                     onClick={requestClose}
                     className="h-7 w-full rounded bg-black/10 px-2 text-xs font-semibold text-black/60 hover:bg-black/20 hover:text-black disabled:opacity-50"
                   >
@@ -6234,7 +7545,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
                   <button
                     type="submit"
                     disabled={
-                      isImportingLink || isClosing || !linkImportUrl.trim()
+                      isUploadingImages ||
+                      isImportingLink ||
+                      isClosing ||
+                      !linkImportUrl.trim()
                     }
                     className="h-7 w-full rounded bg-black px-2 text-xs font-semibold text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
                   >

@@ -59,6 +59,8 @@ Keep [`20261214120000_canvas_item_styles.sql`](./supabase/migrations/20261214120
 
 Apply [`20261216150000_canvas_layer_names.sql`](./supabase/migrations/20261216150000_canvas_layer_names.sql) after the canvas save reliability migration to persist renamed canvas folders and layers with their project.
 
+Apply [`20261217183000_canvas_image_layout.sql`](./supabase/migrations/20261217183000_canvas_image_layout.sql) to persist canvas image dimensions and aspect-ratio lock settings.
+
 ### Media imports
 
 Paste a supported page URL onto the canvas (or use **Import media**) to pull the largest available files:
@@ -66,7 +68,9 @@ Paste a supported page URL onto the canvas (or use **Import media**) to pull the
 - **URL import:** Pinterest (pins, carousels, video), Instagram (carousels, reels), Behance (whole project), X (photos, video), LinkedIn, Threads, Facebook, Reddit, Giphy, DeviantArt, Flickr, Tumblr, Awwwards, Pexels
 - **Drag the picture itself:** Dribbble, Unsplash, ArtStation, Are.na (these sites refuse app imports)
 
-Instagram, X, Facebook, Reddit, Tumblr, Threads, and Pinterest video need a local [Cobalt](https://github.com/imputnet/cobalt) instance. Run it with Docker, then set `COBALT_API_URL=http://127.0.0.1:9000/` in `.env.local` and restart the dev server. `COBALT_API_KEY` is only needed if that instance requires an API key.
+Instagram, X, Facebook, Reddit, Tumblr, Threads, and Pinterest video need a [Cobalt](https://github.com/imputnet/cobalt) instance. Set `COBALT_API_URL` in `.env.local` to a local instance (for example, `http://127.0.0.1:9000/`) or the hosted Render instance. `COBALT_API_KEY` is only needed if that instance requires an API key.
+
+The GitHub Actions workflow in `.github/workflows/render-keepalive.yml` pings the hosted Cobalt instance every 10 minutes to reduce Render spin-downs. Set the repository Actions variable `COBALT_API_URL` to the service base URL to enable it. GitHub scheduled workflows are best-effort and may occasionally run late.
 
 ## Learn More
 

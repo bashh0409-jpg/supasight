@@ -73,8 +73,8 @@ export default function ProjectNavigation() {
           aria-label="All projects"
           className={`flex h-8 items-center justify-center gap-2 rounded-md px-2 text-xs font-semibold text-black md:justify-start md:px-2.5 ${
             !showingArchive && !showingNotes
-              ? "bg-black/20"
-              : "hover:bg-black/5"
+              ? "bg-black/10"
+              : "hover:bg-black/10"
           }`}
         >
           <Grid2x2 size={14} aria-hidden="true" />
@@ -87,7 +87,7 @@ export default function ProjectNavigation() {
           className={`flex h-8 items-center justify-center gap-2 rounded-md px-2 text-xs font-semibold md:justify-start md:px-2.5 ${
             showingArchive
               ? "bg-black/10 text-black"
-              : "text-black/45 hover:bg-black/5 hover:text-black"
+              : "text-black/45 hover:bg-black/10 hover:text-black"
           }`}
         >
           <Archive size={14} aria-hidden="true" />
@@ -100,7 +100,7 @@ export default function ProjectNavigation() {
           className={`flex h-8 items-center justify-center gap-2 rounded-md px-2 text-xs font-semibold md:justify-start md:px-2.5 ${
             showingNotes
               ? "bg-black/10 text-black"
-              : "text-black/45 hover:bg-black/5 hover:text-black"
+              : "text-black/45 hover:bg-black/10 hover:text-black"
           }`}
         >
           <SquareText size={14} aria-hidden="true" />

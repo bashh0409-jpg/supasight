@@ -20,10 +20,14 @@ export type SidebarSearchResult = {
   detail: string;
 };
 
-export type FrameSettings = {
+export type LayoutSettings = {
+  kind: "frame" | "image";
   width: number;
   height: number;
-  fill: string;
+  aspectLocked: boolean;
+  fill?: string;
 };
 
-export type FrameSettingsUpdate = Partial<FrameSettings>;
+export type LayoutSettingsUpdate = Partial<
+  Pick<LayoutSettings, "width" | "height" | "aspectLocked" | "fill">
+>;

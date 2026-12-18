@@ -3,14 +3,16 @@
 import { useState } from "react";
 import TypographySection from "./typography/TypographySection";
 import LayoutPanel from "../LayoutPanel";
-import type { FrameSettings, FrameSettingsUpdate } from "../types";
+import type { LayoutSettings, LayoutSettingsUpdate } from "../types";
 
 export default function StylesPanel({
-  selectedFrame,
-  onUpdateFrame,
+  selectedLayout,
+  onUpdateLayout,
+  onCommitLayout,
 }: {
-  selectedFrame: FrameSettings | null;
-  onUpdateFrame: (update: FrameSettingsUpdate) => void;
+  selectedLayout: LayoutSettings | null;
+  onUpdateLayout: (update: LayoutSettingsUpdate) => void;
+  onCommitLayout: () => void;
 }) {
   const [isScrolled, setIsScrolled] = useState(false);
 
@@ -23,8 +25,9 @@ export default function StylesPanel({
         <div className="flex flex-col gap-4">
           <TypographySection />
           <LayoutPanel
-            selectedFrame={selectedFrame}
-            onUpdateFrame={onUpdateFrame}
+            selectedLayout={selectedLayout}
+            onUpdateLayout={onUpdateLayout}
+            onCommitLayout={onCommitLayout}
           />
         </div>
       </div>

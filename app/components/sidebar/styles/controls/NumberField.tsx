@@ -8,6 +8,7 @@ export default function NumberField({
   value,
   presets,
   onChange,
+  onCommit,
   min,
   disabled = false,
 }: {
@@ -15,6 +16,7 @@ export default function NumberField({
   value: number;
   presets: number[];
   onChange: (value: number) => void;
+  onCommit?: (value: number) => void;
   min?: number;
   disabled?: boolean;
 }) {
@@ -42,7 +44,19 @@ export default function NumberField({
           if (min !== undefined && next < min) return;
           onChange(next);
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          if (draft !== null) {
+            const next = Number(draft.replace(",", "."));
+            if (
+              draft.trim() &&
+              Number.isFinite(next) &&
+              (min === undefined || next >= min)
+            ) {
+              onCommit?.(next);
+            }
+          }
+          setDraft(null);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") event.currentTarget.blur();
         }}
@@ -58,8 +72,10 @@ export default function NumberField({
         value=""
         disabled={disabled}
         onChange={(event) => {
+          const next = Number(event.target.value);
           setDraft(null);
-          onChange(Number(event.target.value));
+          onChange(next);
+          onCommit?.(next);
         }}
         className="absolute right-0 h-full w-5 cursor-pointer appearance-none opacity-0 outline-none disabled:cursor-default"
       >

@@ -13,8 +13,8 @@ import { usePromptPlaceholder } from "./sidebar/usePromptPlaceholder";
 import type {
   ChangeDecision,
   ConversationMessage,
-  FrameSettings,
-  FrameSettingsUpdate,
+  LayoutSettings,
+  LayoutSettingsUpdate,
   SidebarSearchResult,
 } from "./sidebar/types";
 import { X } from "lucide-react";
@@ -32,8 +32,9 @@ type SidebarProps = {
   onSelectSearchResult: (key: string) => void;
   onRenameFolder: (name: string) => void;
   onRenameLayer: (key: string, name: string) => void;
-  selectedFrame: FrameSettings | null;
-  onUpdateFrame: (update: FrameSettingsUpdate) => void;
+  selectedLayout: LayoutSettings | null;
+  onUpdateLayout: (update: LayoutSettingsUpdate) => void;
+  onCommitLayout: () => void;
 };
 
 type SidebarTab = "agent" | "layers" | "export" | "styles";
@@ -51,8 +52,9 @@ export default function Sidebar({
   onSelectSearchResult,
   onRenameFolder,
   onRenameLayer,
-  selectedFrame,
-  onUpdateFrame,
+  selectedLayout,
+  onUpdateLayout,
+  onCommitLayout,
 }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
   const [prompt, setPrompt] = useState("");
@@ -212,8 +214,9 @@ export default function Sidebar({
         {/* Styles */}
         {activeTab === "styles" && (
           <StylesPanel
-            selectedFrame={selectedFrame}
-            onUpdateFrame={onUpdateFrame}
+            selectedLayout={selectedLayout}
+            onUpdateLayout={onUpdateLayout}
+            onCommitLayout={onCommitLayout}
           />
         )}
 

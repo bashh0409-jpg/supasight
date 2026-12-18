@@ -1,6 +1,7 @@
-import { ChevronDown, Command } from "lucide-react";
+import { ChevronDown, Command, SquareArrowRightExit } from "lucide-react";
 import { Suspense } from "react";
 import { io } from "next/cache";
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { signOut } from "../auth/actions";
 import ProjectCard, { type WorkProject } from "../components/ProjectCard";
@@ -12,6 +13,7 @@ import ProjectsSkeleton from "./ProjectsSkeleton";
 import ProjectNavigation from "./ProjectNavigation";
 import NotificationPanel from "./NotificationPanel";
 import { createPageMetadata } from "../metadata";
+import UserAvatar from "../components/UserAvatar";
 
 type Project = WorkProject;
 type ProjectRow = {
@@ -39,6 +41,11 @@ export async function generateMetadata({
     "Manage your Supasight projects, notes, and shared workspaces.",
     true,
   );
+}
+
+async function MetadataRuntimeMarker() {
+  await connection();
+  return null;
 }
 
 function formatLastViewed(value: string | null) {
@@ -215,18 +222,13 @@ function ProjectsPageContent({
     <main className="flex min-h-screen w-full bg-white font-sans text-black">
       <aside className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-black/10 bg-white p-3 md:w-70 md:p-4">
         <div className="flex items-center justify-between">
-          <div>
-            <button className="flex hover:bg-black/10 p-1 h-7  flex items-center justify-center rounded-lg text-black/60 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40">
-              <span className="w-6 h-6">
-                <ProfileAvatar />
-              </span>
-
-              <ChevronDown size={15} className="ml-0.5" />
-            </button>
-          </div>  <div className="flex items-center mb-2 gap-1">
-          <CreateProjectButton iconOnly />
-          <CreateNoteButton />
-        </div>
+          <div className="flex items-center w-8 gap-2">
+            <ProfileAvatar />
+          </div>
+          <div className="flex items-center mb-2 gap-1">
+            <CreateProjectButton iconOnly />
+            <CreateNoteButton />
+          </div>
         </div>
 
         <div className="mt-8">
@@ -249,37 +251,69 @@ function ProjectsPageContent({
         <NotificationPanel />
 
         <div className="mt-auto flex h-10  items-center justify-between">
-
-          <div className="flex gap-1 items-center">
-            <button className="flex bg-black/10 p-1 h-7 w-7 flex items-center justify-center rounded-md text-black/60 transition hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40">
-              <Command size={14} />
-            </button>
-
+          <button
+            type="button"
+            aria-label="Profile"
+            className="relative flex h-8 w-8 p-1 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/10 text-black/60 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
+          >
+            <UserAvatar className="font-animo" />
+          </button>
+          <div className="flex gap-1 rounded-full items-center">
             <form action={signOut}>
               <button
                 type="submit"
                 aria-label="Sign out"
                 title="Sign out"
-                className="flex bg-black/10 p-1 h-7 w-7 flex items-center justify-center rounded-md text-black/60 transition hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
+                className="flex bg-black/10 p-1 h-7 w-7 flex items-center justify-center rounded-md  transition hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
               >
                 <svg
-                  width="80%"
-                  height="80%"
-                  viewBox="0 0 24 24"
-                  fill="none"
                   xmlns="http://www.w3.org/2000/svg"
+                  x="0px"
+                  y="0px"
+                  width="16px"
+                  height="16px"
+                  viewBox="0 0 18 18"
                 >
                   <path
-                    d="M16 17L21 12M21 12L16 7M21 12H9M12 17C12 17.93 12 18.395 11.8978 18.7765C11.6204 19.8117 10.8117 20.6204 9.77646 20.8978C9.39496 21 8.92997 21 8 21H7.5C6.10218 21 5.40326 21 4.85195 20.7716C4.11687 20.4672 3.53284 19.8831 3.22836 19.1481C3 18.5967 3 17.8978 3 16.5V7.5C3 6.10217 3 5.40326 3.22836 4.85195C3.53284 4.11687 4.11687 3.53284 4.85195 3.22836C5.40326 3 6.10218 3 7.5 3H8C8.92997 3 9.39496 3 9.77646 3.10222C10.8117 3.37962 11.6204 4.18827 11.8978 5.22354C12 5.60504 12 6.07003 12 7"
-                    stroke="currentColor"
-                    strokeWidth="2"
+                    d="M11.75,5.75V3.25c0-.552-.448-1-1-1H4.25c-.552,0-1,.448-1,1V14.75c0,.552,.448,1,1,1h6.5c.552,0,1-.448,1-1v-2.5"
+                    fill="none"
+                    stroke="#666"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                  />
+                    strokeWidth="1.5"
+                  ></path>
+                  <polyline
+                    points="14.5 6.25 17.25 9 14.5 11.75"
+                    fill="none"
+                    stroke="#666"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.5"
+                    data-color="color-2"
+                  ></polyline>
+                  <line
+                    x1="17.25"
+                    y1="9"
+                    x2="11.25"
+                    y2="9"
+                    fill="none"
+                    stroke="#666"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.5"
+                    data-color="color-2"
+                  ></line>
+                  <path
+                    d="M3.457,2.648l3.321,2.059c.294,.182,.473,.504,.473,.85v6.887c0,.346-.179,.667-.473,.85l-3.322,2.06"
+                    fill="none"
+                    stroke="#666"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.5"
+                  ></path>
                 </svg>
               </button>{" "}
             </form>
-
           </div>
         </div>
       </aside>
@@ -295,12 +329,17 @@ function ProjectsPageContent({
 
 export default function ProjectsPage({ searchParams }: PageProps<"/projects">) {
   return (
-    <Suspense
-      fallback={
-        <div aria-hidden="true" className="min-h-screen w-full bg-white" />
-      }
-    >
-      <ProjectsPageContent searchParams={searchParams} />
-    </Suspense>
+    <>
+      <Suspense fallback={null}>
+        <MetadataRuntimeMarker />
+      </Suspense>
+      <Suspense
+        fallback={
+          <div aria-hidden="true" className="min-h-screen w-full bg-white" />
+        }
+      >
+        <ProjectsPageContent searchParams={searchParams} />
+      </Suspense>
+    </>
   );
 }
