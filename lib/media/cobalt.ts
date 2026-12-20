@@ -1,10 +1,15 @@
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
-import { enlargeMediaUrl, fileNameFromUrl, guessKindFromUrl } from "./enlarge";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { Readable, Transform } from "node:stream";
+import { fileNameFromUrl, guessKindFromUrl } from "./enlarge";
 import type { ResolvedMediaItem } from "./types";
 import { MediaResolveError } from "./types";
-import { isCanvasMediaMimeType } from "../canvas-media";
+import {
+  getCanvasMediaMaxSize,
+  isCanvasMediaMimeType,
+  type CanvasMediaMimeType,
+} from "../canvas-media";
 
 type CobaltPickerItem = {
   type?: string;
@@ -21,6 +26,20 @@ type CobaltResponse = {
 };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1"]);
+const SOCKET_HIGH_WATER_MARK = 256 * 1024;
+
+const cobaltHttpAgent = new HttpAgent({
+  keepAlive: true,
+  keepAliveMsecs: 30_000,
+  maxSockets: 8,
+  scheduling: "lifo",
+});
+const cobaltHttpsAgent = new HttpsAgent({
+  keepAlive: true,
+  keepAliveMsecs: 30_000,
+  maxSockets: 8,
+  scheduling: "lifo",
+});
 
 function cobaltEndpoint() {
   const raw = process.env.COBALT_API_URL?.trim();
@@ -76,6 +95,7 @@ function requestCobalt(
       {
         method,
         signal,
+        agent: url.protocol === "http:" ? cobaltHttpAgent : cobaltHttpsAgent,
         headers: {
           "Accept-Encoding": "identity",
           "User-Agent": "SupasightMediaImporter/1.0",
@@ -84,6 +104,9 @@ function requestCobalt(
       },
       resolve,
     );
+    request.on("socket", (socket) => {
+      socket.setNoDelay(true);
+    });
     request.once("error", () => {
       reject(
         signal.aborted
@@ -144,11 +167,12 @@ function itemFromCobalt(
   if (!/^https?:\/\//i.test(url)) return null;
   const kind =
     type === "video" ? "video" : type === "gif" ? "gif" : guessKindFromUrl(url);
-  const enlarged = enlargeMediaUrl(url, kind === "gif" ? "image" : kind);
+  // Keep Cobalt's URL. Rewriting Pinterest originals and similar CDNs points at
+  // a different, often much larger file than the one Cobalt resolved.
   return {
-    url: enlarged,
+    url,
     kind,
-    fileName: filename || fileNameFromUrl(enlarged),
+    fileName: filename || fileNameFromUrl(url),
   };
 }
 
@@ -175,6 +199,11 @@ export async function resolveWithCobalt(
       videoQuality: "720",
       filenameStyle: "basic",
       downloadMode: "auto",
+      // Metadata tagging and GIF conversion run ffmpeg on Cobalt and force the
+      // file through its tunnel. Direct URLs download from the source CDN.
+      disableMetadata: true,
+      alwaysProxy: false,
+      convertGif: false,
     }),
   );
   const start = Date.now();
@@ -236,7 +265,76 @@ export async function resolveWithCobalt(
   throw new MediaResolveError("Cobalt did not return downloadable media.", 422);
 }
 
-export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
+export type CobaltMediaDownload = {
+  body: ReadableStream<Uint8Array>;
+  mimeType: CanvasMediaMimeType;
+  contentLength: number | null;
+};
+
+function headerValue(value: string | string[] | undefined) {
+  return (Array.isArray(value) ? value[0] : value)?.split(",")[0]?.trim();
+}
+
+function streamCobaltBody(
+  response: IncomingMessage,
+  maxBytes: number,
+  startedAt: number,
+  signal: AbortSignal,
+) {
+  let size = 0;
+  const limiter = new Transform({
+    highWaterMark: SOCKET_HIGH_WATER_MARK,
+    transform(chunk: Buffer | string, _encoding, callback) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buffer.byteLength;
+      if (size > maxBytes) {
+        response.destroy();
+        callback(
+          new MediaResolveError(
+            maxBytes > 10 * 1024 * 1024
+              ? "Videos must be 50 MB or smaller."
+              : "Images must be 10 MB or smaller.",
+            413,
+          ),
+        );
+        return;
+      }
+      callback(null, buffer);
+    },
+    flush(callback) {
+      if (size === 0) {
+        callback(new MediaResolveError("Cobalt returned an empty file.", 422));
+        return;
+      }
+      const secs = Math.max(Date.now() - startedAt, 1) / 1000;
+      const mb = size / 1024 / 1024;
+      console.log(
+        `[cobalt] ${mb.toFixed(1)} MB in ${secs.toFixed(1)} s (${(mb / secs).toFixed(2)} MB/s)`,
+      );
+      callback();
+    },
+  });
+  response.once("error", (error: Error) => {
+    limiter.destroy(
+      signal.aborted
+        ? new MediaResolveError("The request timed out.", 504)
+        : error,
+    );
+  });
+  limiter.on("error", () => {
+    if (!response.destroyed) response.destroy();
+  });
+  limiter.on("close", () => {
+    if (!response.readableEnded && !response.destroyed) response.destroy();
+  });
+  response.pipe(limiter);
+  return Readable.toWeb(limiter) as ReadableStream<Uint8Array>;
+}
+
+export async function downloadCobaltMedia(
+  value: string,
+  signal: AbortSignal,
+): Promise<CobaltMediaDownload> {
   const endpoint = cobaltEndpoint();
   let url: URL;
   try {
@@ -269,8 +367,7 @@ export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
     throw new MediaResolveError(`Cobalt returned HTTP ${status}.`, 502);
   }
 
-  const rawType = response.headers["content-type"];
-  const mimeType = (Array.isArray(rawType) ? rawType[0] : rawType)
+  const mimeType = headerValue(response.headers["content-type"])
     ?.split(";")[0]
     ?.trim()
     .toLowerCase();
@@ -282,17 +379,28 @@ export async function downloadCobaltMedia(value: string, signal: AbortSignal) {
     );
   }
 
-  const maxBytes = mimeType.startsWith("video/")
-    ? 50 * 1024 * 1024
-    : 10 * 1024 * 1024;
-  const buffer = await readCobaltBody(response, signal, maxBytes);
-  if (buffer.byteLength === 0) {
+  const maxBytes = getCanvasMediaMaxSize(mimeType);
+  const contentLength = Number(headerValue(response.headers["content-length"]));
+  if (contentLength === 0) {
+    response.destroy();
     throw new MediaResolveError("Cobalt returned an empty file.", 422);
   }
-  const secs = Math.max(Date.now() - start, 1) / 1000;
-  const mb = buffer.byteLength / 1024 / 1024;
-  console.log(
-    `[cobalt] ${mb.toFixed(1)} MB in ${secs.toFixed(1)} s (${(mb / secs).toFixed(2)} MB/s)`,
-  );
-  return { buffer, mimeType };
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    response.destroy();
+    throw new MediaResolveError(
+      mimeType.startsWith("video/")
+        ? "Videos must be 50 MB or smaller."
+        : "Images must be 10 MB or smaller.",
+      413,
+    );
+  }
+
+  return {
+    body: streamCobaltBody(response, maxBytes, start, signal),
+    mimeType,
+    contentLength:
+      Number.isFinite(contentLength) && contentLength >= 0
+        ? contentLength
+        : null,
+  };
 }

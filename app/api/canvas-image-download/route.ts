@@ -9,7 +9,8 @@ import { createClient } from "@/lib/supabase/server";
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 const MAX_VIDEO_SIZE = 50 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
-const DOWNLOAD_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 90_000;
+const STALL_TIMEOUT_MS = 20_000;
 const IMAGE_EXTENSIONS = {
   "image/avif": "avif",
   "image/gif": "gif",
@@ -81,6 +82,14 @@ function parseImageUrl(value: unknown) {
   }
 
   return url;
+}
+
+function refererForHost(hostname: string) {
+  const host = hostname.toLowerCase();
+  if (host.includes("pinimg.com") || host.includes("pinterest.com")) {
+    return "https://www.pinterest.com/";
+  }
+  return `https://${host}/`;
 }
 
 function isSupportedMimeType(value: string): value is keyof typeof IMAGE_EXTENSIONS {
@@ -185,23 +194,40 @@ function requestImage(
           Accept:
             "image/avif,image/webp,image/gif,image/png,image/jpeg,video/mp4,video/webm,video/quicktime,*/*;q=0.8",
           "Accept-Encoding": "identity",
-          "User-Agent": "Supasight media importer",
+          "Accept-Language": "en",
+          Referer: refererForHost(url.hostname),
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         },
         lookup: (_hostname, options, callback) =>
           options.all
             ? callback(null, [{ address, family: 4 }])
             : callback(null, address, 4),
       },
-      resolve,
+      (response) => {
+        const clearStallTimer = () => request.setTimeout(0);
+        response.once("end", clearStallTimer);
+        response.once("close", clearStallTimer);
+        resolve(response);
+      },
     );
 
+    let stalled = false;
+    request.setTimeout(STALL_TIMEOUT_MS, () => {
+      stalled = true;
+      request.destroy();
+    });
     request.once("error", (error) => {
       reject(
-        signal.aborted
-          ? new ImageDownloadError("The image download timed out.", 504)
-          : new ImageDownloadError("Could not reach the image host.", 502),
+        stalled
+          ? new ImageDownloadError("The image host stopped responding.", 504)
+          : signal.aborted
+            ? new ImageDownloadError("The image download timed out.", 504)
+            : new ImageDownloadError("Could not reach the image host.", 502),
       );
-      console.error("Remote image request failed:", error.message);
+      if (!signal.aborted && !stalled) {
+        console.error("Remote image request failed:", error.message);
+      }
     });
     request.end();
   });
@@ -369,6 +395,33 @@ async function downloadImage(
   return { buffer, mimeType };
 }
 
+function finishWhenStreamEnds(
+  stream: ReadableStream<Uint8Array>,
+  onDone: () => void,
+) {
+  const reader = stream.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          onDone();
+          controller.close();
+          return;
+        }
+        controller.enqueue(value);
+      } catch (error) {
+        onDone();
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      onDone();
+      return reader.cancel(reason);
+    },
+  });
+}
+
 export async function POST(request: Request) {
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) {
@@ -449,16 +502,44 @@ export async function POST(request: Request) {
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
+  const stopTimeout = () => clearTimeout(timeout);
+  if (request.signal.aborted) controller.abort();
+  else request.signal.addEventListener("abort", () => controller.abort(), { once: true });
+
+  if (cobaltMedia) {
+    try {
+      const download = await downloadCobaltMedia(
+        typeof body.url === "string" ? body.url : "",
+        controller.signal,
+      );
+      return new Response(finishWhenStreamEnds(download.body, stopTimeout), {
+        headers: {
+          "Cache-Control": "no-store",
+          ...(download.contentLength !== null
+            ? { "Content-Length": String(download.contentLength) }
+            : {}),
+          "Content-Type": download.mimeType,
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    } catch (error) {
+      stopTimeout();
+      if (error instanceof MediaResolveError) {
+        return Response.json({ error: error.message }, { status: error.status });
+      }
+      console.error("Could not download Cobalt media:", error);
+      return Response.json(
+        { error: "Could not download that media from Cobalt." },
+        { status: 502 },
+      );
+    }
+  }
+
   let downloadedImage: DownloadedImage;
   try {
-    downloadedImage = cobaltMedia
-      ? await downloadCobaltMedia(
-          typeof body.url === "string" ? body.url : "",
-          controller.signal,
-        )
-      : await downloadImage(imageUrl as URL, controller.signal);
+    downloadedImage = await downloadImage(imageUrl as URL, controller.signal);
   } catch (error) {
-    if (error instanceof ImageDownloadError || error instanceof MediaResolveError) {
+    if (error instanceof ImageDownloadError) {
       return Response.json({ error: error.message }, { status: error.status });
     }
     console.error("Could not download remote image:", error);
@@ -467,7 +548,7 @@ export async function POST(request: Request) {
       { status: 502 },
     );
   } finally {
-    clearTimeout(timeout);
+    stopTimeout();
   }
 
   const responseBody = new Uint8Array(downloadedImage.buffer);

@@ -2341,6 +2341,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const canvasContextMenuRef = useRef<HTMLDivElement>(null);
   const canvasDragRef = useRef<CanvasDrag | null>(null);
   const deletingCanvasImageIdsRef = useRef(new Set<string>());
+  const deletingCanvasFrameKeysRef = useRef(new Set<string>());
   const [isPanning, setIsPanning] = useState(false);
   const [movingCanvasItem, setMovingCanvasItem] = useState<string | null>(null);
   const [canvasAlignmentGuides, setCanvasAlignmentGuides] =
@@ -5437,6 +5438,136 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
   }
 
+  async function deleteCanvasFrame(
+    frameKey: string,
+    removedKeys: Set<string>,
+  ) {
+    if (deletingCanvasFrameKeysRef.current.has(frameKey)) return;
+    const images = canvasImagesRef.current.filter((image) =>
+      removedKeys.has(`image:${image.id}`),
+    );
+    if (images.length > 0 && !isProjectId(projectId)) {
+      setCanvasError("Open a saved project before deleting images in a frame.");
+      return;
+    }
+
+    deletingCanvasFrameKeysRef.current.add(frameKey);
+    for (const image of images) {
+      deletingCanvasImageIdsRef.current.add(image.id);
+    }
+    setPendingCanvasImageDeletes((count) => count + images.length);
+    setCanvasError(null);
+    const before = getCanvasSnapshot();
+
+    try {
+      const client =
+        images.length > 0 ? createBrowserSupabaseClient() : null;
+      const imagesForUndo = await Promise.all(
+        images.map(async (image) => {
+          if (!image.storagePath || image.sourceFile) return image;
+
+          let imageData: Blob;
+          if (image.storageProvider === "r2") {
+            imageData = await downloadCanvasMediaFromR2(
+              projectId!,
+              image.storagePath,
+            );
+          } else {
+            if (!client) throw new Error("The project client is unavailable.");
+            const { data, error } = await client.storage
+              .from(CANVAS_IMAGE_BUCKET)
+              .download(image.storagePath);
+            if (error) throw error;
+            if (!data) throw new Error("Could not keep a copy for undo.");
+            imageData = data;
+          }
+
+          return {
+            ...image,
+            sourceFile: new File([imageData], image.fileName, {
+              type: image.mimeType ?? "",
+              lastModified: getCanvasImageLastModified(image.createdAt),
+            }),
+          };
+        }),
+      );
+      const imageForUndoById = new Map(
+        imagesForUndo.map((image) => [image.id, image] as const),
+      );
+      before.images = before.images.map(
+        (image) => imageForUndoById.get(image.id) ?? image,
+      );
+
+      if (images.length > 0) {
+        if (!client) throw new Error("The project client is unavailable.");
+        const { error } = await client.rpc("apply_canvas_image_changes", {
+          target_project_id: projectId!,
+          upsert_images: [],
+          delete_image_ids: images.map((image) => image.id),
+        });
+        if (error) throw error;
+      }
+
+      setCanvasImages((current) =>
+        current.filter((image) => !removedKeys.has(`image:${image.id}`)),
+      );
+      updateCanvasShapes((current) =>
+        current
+          .filter((shape) => !removedKeys.has(`shape:${shape.id}`))
+          .map((shape) =>
+            shape.kind === "Frame"
+              ? {
+                  ...shape,
+                  children: (shape.children ?? []).filter(
+                    (childKey) => !removedKeys.has(childKey),
+                  ),
+                }
+              : shape,
+          ),
+      );
+      setSelectedCanvasItem((selected) =>
+        selected && removedKeys.has(selected) ? null : selected,
+      );
+      setImageDetails((current) =>
+        current && removedKeys.has(`image:${current.id}`) ? null : current,
+      );
+      recordCanvasHistory(before, getCanvasSnapshot());
+
+      const storedImages = images.filter(
+        (image) => image.storagePath !== null,
+      );
+      if (storedImages.length > 0) {
+        try {
+          await removeCanvasMediaObjects(
+            projectId!,
+            storedImages.map((image) => ({
+              storagePath: image.storagePath!,
+              storageProvider: image.storageProvider,
+            })),
+          );
+        } catch (error) {
+          console.error("Could not remove deleted frame media:", error);
+          setCanvasError(
+            `Frame removed from the canvas, but some stored files could not be deleted. ${getCanvasImageErrorMessage(error)}`,
+          );
+        }
+      }
+    } catch (error) {
+      console.error("Could not delete canvas frame:", error);
+      setCanvasError(
+        `Could not delete the frame. ${getCanvasImageErrorMessage(error)}`,
+      );
+    } finally {
+      deletingCanvasFrameKeysRef.current.delete(frameKey);
+      for (const image of images) {
+        deletingCanvasImageIdsRef.current.delete(image.id);
+      }
+      setPendingCanvasImageDeletes((count) =>
+        Math.max(0, count - images.length),
+      );
+    }
+  }
+
   async function deleteCanvasItem(itemKey: string | null) {
     if (
       !itemKey ||
@@ -5445,7 +5576,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       isUploadingImages ||
       isSavingCanvasImagePosition ||
       isSavingImageName ||
-      deletingCanvasImageIdsRef.current.size > 0
+      deletingCanvasImageIdsRef.current.size > 0 ||
+      deletingCanvasFrameKeysRef.current.size > 0
     ) {
       return;
     }
@@ -5466,23 +5598,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         )) {
           removedKeys.add(descendantKey);
         }
-
-        for (const descendantKey of removedKeys) {
-          if (!descendantKey.startsWith("image:")) continue;
-          const image = canvasImagesRef.current.find(
-            (canvasImage) =>
-              `image:${canvasImage.id}` === descendantKey,
-          );
-          if (!image) continue;
-          await deleteCanvasImage(image);
-          if (
-            canvasImagesRef.current.some(
-              (canvasImage) => canvasImage.id === image.id,
-            )
-          ) {
-            return;
-          }
-        }
+        await deleteCanvasFrame(itemKey, removedKeys);
+        return;
       }
 
       const before = getCanvasSnapshot();

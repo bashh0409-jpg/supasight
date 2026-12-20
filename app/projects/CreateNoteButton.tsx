@@ -66,7 +66,7 @@ export default function CreateNoteButton() {
         aria-label="Create note"
         title="Create note"
         onClick={() => setIsOpen(true)}
-        className="flex h-6 w-6 items-center justify-center rounded bg-black text-white transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
+        className="flex h-7 w-7 items-center justify-center rounded-md bg-black text-white transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
       >
         <StickyNotePlus size={16} aria-hidden="true" />
       </button>

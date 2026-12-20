@@ -5,7 +5,13 @@ import { Archive, Grid2x2, Search, SquareText } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
-export default function ProjectNavigation() {
+export default function ProjectNavigation({
+  showSearch = true,
+  onNavigate,
+}: {
+  showSearch?: boolean;
+  onNavigate?: () => void;
+} = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -49,26 +55,29 @@ export default function ProjectNavigation() {
   return (
     <>
       <nav aria-label="Project navigation" className="flex flex-col gap-1">
-        <label className="flex h-7 w-full items-center gap-1 rounded-md bg-black/10 px-2 text-white transition focus-within:bg-black/10 focus-within:ring-2 focus-within:ring-black/20">
-          <Search
-            size={14}
-            className="shrink-0 text-black/40"
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(event) =>
-              setDraft({ query: event.target.value, source: searchValue })
-            }
-            aria-label="Search projects"
-            placeholder="Search projects..."
-            autoComplete="off"
-            className="h-full w-full bg-transparent text-xs font-medium text-black placeholder:text-zinc-400 focus:outline-none"
-          />
-        </label>{" "}
+        {showSearch && (
+          <label className="flex h-7 w-full items-center gap-1 rounded-md bg-black/10 px-2 text-white transition focus-within:bg-black/10 focus-within:ring-2 focus-within:ring-black/20">
+            <Search
+              size={14}
+              className="shrink-0 text-black/40"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={query}
+              onChange={(event) =>
+                setDraft({ query: event.target.value, source: searchValue })
+              }
+              aria-label="Search projects"
+              placeholder="Search projects..."
+              autoComplete="off"
+              className="h-full w-full bg-transparent text-xs font-medium text-black placeholder:text-zinc-400 focus:outline-none"
+            />
+          </label>
+        )}
         <Link
           href={projectsHref}
+          onClick={onNavigate}
           aria-current={!showingArchive && !showingNotes ? "page" : undefined}
           aria-label="All projects"
           className={`flex h-8 items-center justify-center gap-2 rounded-md px-2 text-xs font-semibold text-black md:justify-start md:px-2.5 ${
@@ -82,6 +91,7 @@ export default function ProjectNavigation() {
         </Link>
         <Link
           href={archiveHref}
+          onClick={onNavigate}
           aria-current={showingArchive ? "page" : undefined}
           aria-label="Archive"
           className={`flex h-8 items-center justify-center gap-2 rounded-md px-2 text-xs font-semibold md:justify-start md:px-2.5 ${
@@ -95,6 +105,7 @@ export default function ProjectNavigation() {
         </Link>
         <Link
           href="/projects?view=notes"
+          onClick={onNavigate}
           aria-current={showingNotes ? "page" : undefined}
           aria-label="Notes"
           className={`flex h-8 items-center justify-center gap-2 rounded-md px-2 text-xs font-semibold md:justify-start md:px-2.5 ${

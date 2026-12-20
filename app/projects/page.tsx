@@ -12,7 +12,8 @@ import ProjectsSkeleton from "./ProjectsSkeleton";
 import ProjectNavigation from "./ProjectNavigation";
 import NotificationPanel from "./NotificationPanel";
 import { createPageMetadata } from "../metadata";
-import UserAvatar from "../components/UserAvatar";
+import ProfileButton from "./ProfileButton";
+import ProjectSortMenu, { type ProjectSort } from "./ProjectSortMenu";
 
 type Project = WorkProject;
 type ProjectRow = {
@@ -20,8 +21,10 @@ type ProjectRow = {
   user_id: string;
   title: string;
   last_viewed_at: string | null;
+  created_at: string;
   is_pinned: boolean;
   archived_at: string | null;
+  project_canvas_states: { updated_at: string }[];
 };
 
 export async function generateMetadata({
@@ -80,11 +83,17 @@ async function ProjectsContent({
   searchParams: PageProps<"/projects">["searchParams"];
 }) {
   await io();
-  const { view, q } = await searchParams;
+  const { view, q, sort } = await searchParams;
   if (view === "notes") return <NotesContent />;
 
   const showingArchive = view === "archive";
   const searchQuery = typeof q === "string" ? q.trim() : "";
+  const sortValue: ProjectSort =
+    sort === "last_edited" ||
+    sort === "alphabetical" ||
+    sort === "date_created"
+      ? sort
+      : "last_viewed";
   const supabase = await createClient();
   const { data: auth, error: authError } = await supabase.auth.getClaims();
   const userId = auth?.claims.sub;
@@ -110,7 +119,7 @@ async function ProjectsContent({
   let projectsQuery = supabase
     .from("projects")
     .select(
-      "id, user_id, title, last_viewed_at, is_pinned, archived_at, project_shares(project_id)",
+      "id, user_id, title, last_viewed_at, created_at, is_pinned, archived_at, project_canvas_states(updated_at), project_shares(project_id)",
     )
     .or(`user_id.eq.${userId},project_shares.not.is.null`)
     .order("last_viewed_at", { ascending: false, nullsFirst: false })
@@ -136,6 +145,35 @@ async function ProjectsContent({
         project.title.toLowerCase().includes(searchQuery.toLowerCase()),
       )
     : allProjects;
+  const sortedProjects = [...projects].sort((a, b) => {
+    const pinnedDifference = Number(b.isPinned) - Number(a.isPinned);
+    if (pinnedDifference !== 0) return pinnedDifference;
+
+    const aRow = (data ?? []).find((project) => project.id === a.id);
+    const bRow = (data ?? []).find((project) => project.id === b.id);
+
+    if (sortValue === "alphabetical") {
+      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    }
+
+    if (sortValue === "last_edited") {
+      const getEditedAt = (row: ProjectRow | undefined) =>
+        row?.project_canvas_states?.[0]?.updated_at ?? row?.created_at ?? "";
+      return getEditedAt(bRow).localeCompare(getEditedAt(aRow));
+    }
+
+    if (sortValue === "date_created") {
+      return (bRow?.created_at ?? "").localeCompare(aRow?.created_at ?? "");
+    }
+
+    const getViewedAt = (row: ProjectRow | undefined) =>
+      row?.last_viewed_at ?? "";
+    const aViewed = getViewedAt(aRow);
+    const bViewed = getViewedAt(bRow);
+    if (!aViewed && bViewed) return 1;
+    if (aViewed && !bViewed) return -1;
+    return bViewed.localeCompare(aViewed);
+  });
 
   if (showingArchive) {
     return error ? (
@@ -196,12 +234,14 @@ async function ProjectsContent({
   ) : (
     <section className="w-full  self-start">
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-sm bg-white font-semibold">
-          All projects
-        </h1>
+        <h1 className="text-sm bg-white font-semibold">All Projects</h1>
+        <div className="flex gap-1">
+          <ProjectSortMenu value={sortValue} />
+          <CreateProjectButton iconOnly />
+        </div>
       </div>
       <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {projects.map((project) => (
+        {sortedProjects.map((project) => (
           <ProjectCard
             key={`${project.id}:${project.title}:${project.isPinned}:${project.isArchived}`}
             {...project}
@@ -250,13 +290,7 @@ function ProjectsPageContent({
         <NotificationPanel />
 
         <div className="mt-auto flex h-10  items-center justify-between">
-          <button
-            type="button"
-            aria-label="Profile"
-            className="relative flex h-8 w-8 p-1 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/10 text-black/60 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
-          >
-            <UserAvatar className="font-animo" />
-          </button>
+          <ProfileButton />
           <div className="flex gap-1 rounded-full items-center">
             <form action={signOut}>
               <button

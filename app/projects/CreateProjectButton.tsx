@@ -51,8 +51,8 @@ export default function CreateProjectButton({
         title={iconOnly ? "Create new project" : undefined}
         className={
           iconOnly
-            ? "flex h-6 w-6 items-center justify-center rounded bg-black text-white transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-wait disabled:opacity-60"
-            : "inline-flex h-6 items-center justify-center gap-2 rounded-sm bg-black/5 px-3 text-xs font-semibold text-black transition hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/20 disabled:cursor-wait disabled:opacity-60"
+            ? "flex h-7 w-7 items-center justify-center rounded-md bg-black text-white transition hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:cursor-wait disabled:opacity-60"
+            : "inline-flex h-7 items-center justify-center gap-2 rounded-md bg-black/5 px-3 text-xs font-semibold text-black transition hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/20 disabled:cursor-wait disabled:opacity-60"
         }
       >
         {iconOnly ? (
