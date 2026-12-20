@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import NextImage from "next/image";
 
 export type LogoGradientProps = {
   /** Logo image URL, e.g. "/logo.png" from your public folder. PNG or SVG with transparency works best. */
@@ -115,6 +116,13 @@ export default function LogoGradient({
   alt = "Logo",
 }: LogoGradientProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [renderedSource, setRenderedSource] = useState<{
+    src: string;
+    resolution: number;
+  } | null>(null);
+  const hasRendered =
+    renderedSource?.src === src && renderedSource.resolution === resolution;
+  const hasRenderedRef = useRef(false);
   const live = useRef({
     colors,
     background,
@@ -158,23 +166,53 @@ export default function LogoGradient({
 
   useEffect(() => {
     const canvas = canvasRef.current!;
+    hasRenderedRef.current = false;
     const gl = canvas.getContext("webgl", {
       alpha: true,
       premultipliedAlpha: true,
     });
     if (!gl) return;
 
-    const program = gl.createProgram()!;
+    const program = gl.createProgram();
+    if (!program) {
+      console.error("Could not create LogoGradient WebGL program.");
+      return;
+    }
+
     for (const [type, code] of [
       [gl.VERTEX_SHADER, VERT],
       [gl.FRAGMENT_SHADER, FRAG],
     ] as const) {
-      const shader = gl.createShader(type)!;
+      const shader = gl.createShader(type);
+      if (!shader) {
+        console.error("Could not create LogoGradient WebGL shader.");
+        gl.deleteProgram(program);
+        return;
+      }
       gl.shaderSource(shader, code);
       gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        console.error(
+          "Could not compile LogoGradient WebGL shader:",
+          gl.getShaderInfoLog(shader),
+        );
+        gl.deleteShader(shader);
+        gl.deleteProgram(program);
+        return;
+      }
       gl.attachShader(program, shader);
+      gl.deleteShader(shader);
     }
+    gl.bindAttribLocation(program, 0, "a");
     gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.error(
+        "Could not link LogoGradient WebGL program:",
+        gl.getProgramInfoLog(program),
+      );
+      gl.deleteProgram(program);
+      return;
+    }
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(
@@ -226,6 +264,11 @@ export default function LogoGradient({
       ready = true;
       dirty.current = true;
     };
+    img.onerror = () => {
+      if (!cancelled) {
+        console.error(`Could not load LogoGradient image: ${src}`);
+      }
+    };
     img.src = src;
 
     const draw = (sec: number) => {
@@ -257,6 +300,10 @@ export default function LogoGradient({
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!hasRenderedRef.current) {
+        hasRenderedRef.current = true;
+        setRenderedSource({ src, resolution });
+      }
     };
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -285,20 +332,50 @@ export default function LogoGradient({
   }, [src, resolution]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      width={resolution}
-      height={resolution}
+    <div
       role="img"
       aria-label={alt}
       className={className}
       style={{
         display: "block",
         width: "100%",
-        height: "auto",
         aspectRatio: "1 / 1",
+        position: "relative",
+        overflow: "hidden",
         ...style,
       }}
-    />
+    >
+      {!hasRendered && (
+        <NextImage
+          src={src}
+          alt=""
+          aria-hidden="true"
+          width={resolution}
+          height={resolution}
+          style={{
+            position: "absolute",
+            left: "50%",
+            top: "50%",
+            width: `${size * 100}%`,
+            height: `${size * 100}%`,
+            transform: "translate(-50%, -50%)",
+            objectFit: "fill",
+          }}
+        />
+      )}
+      <canvas
+        ref={canvasRef}
+        width={resolution}
+        height={resolution}
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          inset: 0,
+          display: "block",
+          width: "100%",
+          height: "100%",
+        }}
+      />
+    </div>
   );
 }
