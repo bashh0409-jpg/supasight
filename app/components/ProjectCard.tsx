@@ -251,12 +251,12 @@ const ProjectCard = ({
       >
         <div className="h-full w-full flex items-center justify-center bg-neutral-200">
           <LogoGradient
-            src="/s.svg"
+            src="/S.svg"
             colors={["#0014aa", "#b9b9b9", "#1a1a1a", "#3b3b3b", "#0b0b0b"]}
             bands={8}
             amplitude={0.8}
             definition={2}
-            size={0.35}
+            size={0.08}
             variant="glass"
             glassVisibility={2}
             glassColorMix={0.75}
