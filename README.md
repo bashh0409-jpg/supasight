@@ -33,6 +33,14 @@ Email sign-in uses a passwordless link. Successful OAuth and email sign-ins retu
 
 The authenticated `/api/fonts` endpoint provides the full Google Fonts family catalog for future canvas typography and accepts an optional `q` search parameter. To enable it, enable the Google Fonts Developer API in Google Cloud, create an API key restricted to that API, and set `GOOGLE_FONTS_API_KEY` in `.env.local` and your deployment environment. Keep this key server-only; font file URLs are not returned by the endpoint.
 
+### Canvas AI agent
+
+The Agent tab supports selecting one model per prompt: OpenAI GPT-6 Luna, Anthropic Claude Sonnet 5.6, Google Gemini 4 Neon, or Qwen4-35B-A3B. Set the corresponding server-only key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY`) in `.env.local` and your deployment environment. You only need keys for the providers you want to use. OpenAI, Anthropic, and Google requests go directly to their providers; only Qwen requests use OpenRouter (`qwen/qwen4-35b-a3b`).
+
+The agent receives the prompt, recent session messages, the selected canvas item/frame context, and explicitly attached image or text files. Ask it to arrange the entire canvas to give it canvas-wide context; top-level frames move with their contents as groups. Whole-canvas changes are proposed for approval just like selected-item changes. It does not receive a live video stream or an automatic screenshot of the canvas. Assistant replies render Markdown paragraphs, lists, headings, and code blocks. You can copy messages, edit and resend your prompts, or retry a prompt or response using its original request context and attachments. Canvas edits are returned as proposals and are applied only after you choose **Keep**. Accepted changes are undoable and include a **Restore checkpoint** action that returns the entire canvas to its state before that AI change; confirmation warns that later edits will be discarded. Restoring a checkpoint is itself undoable.
+
+Background removal is available for a selected image using fal.ai's [`fal-ai/birefnet/v2`](https://fal.ai/models/fal-ai/birefnet/v2) endpoint. Set the server-only `FAL_KEY` in `.env.local` and your deployment environment, then apply [`20261226095000_canvas_image_action_rate_limit.sql`](./supabase/migrations/20261226095000_canvas_image_action_rate_limit.sql). The action is limited to five requests per signed-in user every ten minutes; it never replaces the source image, and its result is reviewed and stored through the existing canvas media flow.
+
 ## Project storage
 
 Run [`supabase/projects.sql`](./supabase/projects.sql) in the Supabase SQL Editor to create or update the projects table schema; it is safe to rerun. Apply each file in [`supabase/migrations/`](./supabase/migrations/) in timestamp order. Run [`20261212135400_project_sharing.sql`](./supabase/migrations/20261212135400_project_sharing.sql) to add project sharing. Owners can keep projects private, allow all signed-in users to view them, or allow specific signed-in accounts by email. Email sharing does not send invitations; recipients must sign in with an allowed address.
@@ -60,6 +68,8 @@ Keep [`20261214120000_canvas_item_styles.sql`](./supabase/migrations/20261214120
 Apply [`20261216150000_canvas_layer_names.sql`](./supabase/migrations/20261216150000_canvas_layer_names.sql) after the canvas save reliability migration to persist renamed canvas folders and layers with their project.
 
 Apply [`20261217183000_canvas_image_layout.sql`](./supabase/migrations/20261217183000_canvas_image_layout.sql) to persist canvas image dimensions and aspect-ratio lock settings.
+
+Apply [`20261226030000_canvas_agent_conversations.sql`](./supabase/migrations/20261226030000_canvas_agent_conversations.sql) to save each signed-in user's Agent conversation separately for each project (and for an unsaved local canvas).
 
 ### Media imports
 

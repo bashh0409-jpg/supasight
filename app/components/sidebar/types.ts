@@ -1,3 +1,9 @@
+import type {
+  AgentRequest,
+  AgentCanvasChange,
+  AgentCanvasContext,
+} from "@/lib/ai/types";
+
 export type Attachment = {
   id: string;
   file: File;
@@ -8,10 +14,12 @@ export type ConversationMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
-  isExample?: boolean;
+  request?: AgentRequest;
+  checkpointId?: string;
 };
 
 export type ChangeDecision = "allowed" | "rejected" | "reviewing" | null;
+export type { AgentCanvasChange, AgentCanvasContext };
 
 export type SidebarSearchResult = {
   key: string;

@@ -1,6 +1,6 @@
 export const promptSuggestions = [
-  "Create personal portfolio",
-  "Build startup site",
-  "Launch landing page",
-  "Start company blog",
+  "Move the selected canvas item",
+  "Resize the selected image or video",
+  "Change the selected frame's color",
+  "Arrange the entire canvas",
 ];

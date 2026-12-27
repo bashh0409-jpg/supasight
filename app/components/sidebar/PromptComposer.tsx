@@ -1,12 +1,18 @@
 import { useRef } from "react";
 import { ArrowUp, CircleStop, X } from "lucide-react";
 import type { Attachment } from "./types";
+import { AI_MODELS, getAiModel, type AiModelId } from "@/lib/ai/models";
 
 type PromptComposerProps = {
   prompt: string;
   placeholderText: string;
   attachments: Attachment[];
   isGenerating: boolean;
+  isApplyingChanges: boolean;
+  conversationReady: boolean;
+  isEditingMessage: boolean;
+  selectedModelId: AiModelId;
+  onModelChange: (modelId: AiModelId) => void;
   onPromptChange: (value: string) => void;
   onResetPlaceholder: () => void;
   onFilesSelected: (files: File[]) => void;
@@ -20,6 +26,11 @@ export default function PromptComposer({
   placeholderText,
   attachments,
   isGenerating,
+  isApplyingChanges,
+  conversationReady,
+  isEditingMessage,
+  selectedModelId,
+  onModelChange,
   onPromptChange,
   onResetPlaceholder,
   onFilesSelected,
@@ -38,6 +49,8 @@ export default function PromptComposer({
         ref={fileInputRef}
         type="file"
         multiple
+        disabled={isEditingMessage || !conversationReady}
+        accept="image/jpeg,image/png,image/webp,image/gif,text/plain,text/markdown,text/csv,application/json,.txt,.md,.csv,.json"
         className="hidden"
         onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? []);
@@ -86,12 +99,17 @@ export default function PromptComposer({
           id="agent-prompt"
           rows={3}
           value={prompt}
+          disabled={isEditingMessage || !conversationReady}
           onChange={(event) => {
             const value = event.target.value;
             onPromptChange(value);
             if (value.trim().length === 0) onResetPlaceholder();
           }}
-          placeholder={placeholderText}
+          placeholder={
+            isEditingMessage
+              ? "Edit the message in its bubble above"
+              : placeholderText
+          }
           className="min-h-15 w-full resize-none bg-transparent p-1 text-xs text-white outline-none placeholder:text-transparent"
         />
         {prompt.trim().length === 0 && (
@@ -100,7 +118,9 @@ export default function PromptComposer({
             aria-hidden="true"
             className="pointer-events-none absolute left-1 right-2 top-1 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-white/40"
           >
-            {placeholderText}
+            {isEditingMessage
+              ? "Edit the message in its bubble above"
+              : placeholderText}
           </span>
         )}
       </div>
@@ -110,7 +130,8 @@ export default function PromptComposer({
             type="button"
             aria-label="Attach files"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-5 w-5 items-center justify-center rounded-md hover:bg-white/20 text-white transition-colors hover:bg-white/35"
+            disabled={isEditingMessage || !conversationReady}
+            className="flex h-5 w-5 items-center justify-center rounded-md text-white transition-colors hover:bg-white/35 disabled:cursor-not-allowed disabled:opacity-30"
           >
             <svg
               width="70%"
@@ -152,11 +173,36 @@ export default function PromptComposer({
         </div>
         <div className="flex gap-1">
           {" "}
+          <label className="sr-only" htmlFor="agent-model">
+            AI model
+          </label>
+          <select
+            id="agent-model"
+            aria-label="AI model"
+            value={selectedModelId}
+            onChange={(event) => {
+              const model = getAiModel(event.target.value);
+              if (model) onModelChange(model.id);
+            }}
+            disabled={
+              isGenerating || isEditingMessage || !conversationReady
+            }
+          className="h-5 min-w-0 max-w-15 cursor-pointer appearance-none truncate rounded bg-transparent px-1 text-[10px] text-white outline-none hover:bg-white/10 disabled:cursor-default disabled:opacity-50">
+            {AI_MODELS.map((model) => (
+              <option
+                key={model.id}
+                value={model.id}
+                className="bg-[#333]  text-white"
+              >
+                {model.label}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             title="Open blank panel"
             onClick={onOpenPanel}
-            className="flex h-5 w-5 items-center justify-center rounded-md hover:bg-white/20 text-white transition-colors hover:bg-white/35"
+            className="flex hidden h-5 w-5 items-center justify-center rounded-md hover:bg-white/20 text-white transition-colors hover:bg-white/35"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -174,7 +220,12 @@ export default function PromptComposer({
             type="button"
             aria-label={isGenerating ? "Stop generation" : "Send prompt"}
             aria-pressed={isGenerating}
-            disabled={!prompt.trim() && !isGenerating}
+            disabled={
+              !conversationReady ||
+              isApplyingChanges ||
+              (isEditingMessage && !isGenerating) ||
+              (!prompt.trim() && attachments.length === 0 && !isGenerating)
+            }
             className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors ${
               isGenerating
                 ? "bg-emerald-500/20 text-emerald-300 hover:bg-red-500/35 hover:text-red-300"
