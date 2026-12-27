@@ -1,14 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { AI_MODELS, type AiModelId, getAiModel } from "@/lib/ai/models";
+import { useState } from "react";
+import { getAiModel } from "@/lib/ai/models";
 import type {
-  AgentAttachment,
   AgentCanvasChange,
   AgentCanvasContext,
   AgentGeneratedImage,
-  AgentRequest,
-  AgentResponse,
 } from "@/lib/ai/types";
 import ChangeReviewBar from "./sidebar/ChangeReviewBar";
 import ConversationPanel from "./sidebar/ConversationPanel";
@@ -17,219 +14,15 @@ import PromptSuggestions from "./sidebar/PromptSuggestions";
 import PromptComposer from "./sidebar/PromptComposer";
 import StylesPanel from "./sidebar/styles/StylesPanel";
 import ExportPanel from "./sidebar/ExportPanel";
-import { useAttachments } from "./sidebar/useAttachments";
 import { useAgentConversation } from "./sidebar/use-agent-conversation";
 import { useAgentRun } from "./sidebar/use-agent-run";
-import { usePromptPlaceholder } from "./sidebar/usePromptPlaceholder";
+import { useAgentSession } from "./sidebar/use-agent-session";
 import type {
-  ConversationMessage,
   LayoutSettings,
   LayoutSettingsUpdate,
   SidebarSearchResult,
 } from "./sidebar/types";
 import { X } from "lucide-react";
-
-const MAX_AGENT_ATTACHMENTS = 8;
-const MAX_AGENT_ATTACHMENT_BYTES = 4 * 1024 * 1024;
-const MAX_AGENT_HISTORY_MESSAGES = 12;
-const AGENT_IMAGE_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-]);
-const AGENT_TEXT_TYPES = new Set([
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function readImageAsDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error(`Could not read "${file.name}".`));
-    };
-    reader.onerror = () => reject(new Error(`Could not read "${file.name}".`));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function serializeAttachments(
-  attachments: { file: File }[],
-): Promise<AgentAttachment[]> {
-  if (attachments.length > MAX_AGENT_ATTACHMENTS) {
-    throw new Error(`Attach no more than ${MAX_AGENT_ATTACHMENTS} files.`);
-  }
-
-  let totalBytes = 0;
-  const serialized: AgentAttachment[] = [];
-  for (const { file } of attachments) {
-    totalBytes += file.size;
-    if (totalBytes > MAX_AGENT_ATTACHMENT_BYTES) {
-      throw new Error("Attached files must total 4 MB or less.");
-    }
-
-    const mediaType = file.type.toLowerCase();
-    if (AGENT_IMAGE_TYPES.has(mediaType)) {
-      const dataUrl = await readImageAsDataUrl(file);
-      const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
-      serialized.push({
-        kind: "image",
-        name: file.name,
-        mediaType,
-        data,
-      });
-    } else if (AGENT_TEXT_TYPES.has(mediaType) && file.size <= 100_000) {
-      serialized.push({
-        kind: "text",
-        name: file.name,
-        mediaType,
-        text: await file.text(),
-      });
-    } else {
-      throw new Error(
-        `"${file.name}" is unsupported. Attach an image or a text, Markdown, CSV, or JSON file up to 100 KB.`,
-      );
-    }
-  }
-  return serialized;
-}
-
-function parseAgentResponse(
-  value: unknown,
-  context: AgentCanvasContext,
-): AgentResponse {
-  if (
-    !isRecord(value) ||
-    typeof value.message !== "string" ||
-    !Array.isArray(value.changes) ||
-    (value.generatedImages !== undefined &&
-      (!Array.isArray(value.generatedImages) ||
-        value.generatedImages.length > 1))
-  ) {
-    throw new Error("The agent returned an invalid response.");
-  }
-
-  const changes: AgentCanvasChange[] = [];
-  const allowedTargets = new Map(
-    context.items
-      .filter((item) => item.editable)
-      .map((item) => [item.key, item]),
-  );
-  const seenTargets = new Set<string>();
-
-  for (const candidate of value.changes) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.targetKey !== "string" ||
-      typeof candidate.targetName !== "string" ||
-      typeof candidate.rationale !== "string"
-    ) {
-      throw new Error("The agent returned an invalid canvas proposal.");
-    }
-    const target = allowedTargets.get(candidate.targetKey);
-    if (!target || seenTargets.has(candidate.targetKey)) {
-      throw new Error("The agent proposed a change outside the supplied canvas context.");
-    }
-    seenTargets.add(candidate.targetKey);
-
-    const change: AgentCanvasChange = {
-      targetKey: candidate.targetKey,
-      targetName: candidate.targetName,
-      rationale: candidate.rationale,
-    };
-    for (const key of ["x", "y", "width", "height"] as const) {
-      if (candidate[key] === undefined) continue;
-      if (
-        typeof candidate[key] !== "number" ||
-        !Number.isFinite(candidate[key])
-      ) {
-        throw new Error("The agent returned an invalid canvas measurement.");
-      }
-      change[key] = candidate[key];
-    }
-    if (candidate.fill !== undefined) {
-      if (
-        target.kind !== "frame" ||
-        typeof candidate.fill !== "string" ||
-        !/^#[\da-f]{6}$/i.test(candidate.fill)
-      ) {
-        throw new Error("The agent returned an invalid frame color.");
-      }
-      change.fill = candidate.fill;
-    }
-    if (
-      change.x === undefined &&
-      change.y === undefined &&
-      change.width === undefined &&
-      change.height === undefined &&
-      change.fill === undefined
-    ) {
-      throw new Error("The agent returned an empty canvas change.");
-    }
-    changes.push(change);
-  }
-  const generatedImages: AgentGeneratedImage[] = [];
-  for (const candidate of value.generatedImages ?? []) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.sourceKey !== "string" ||
-      typeof candidate.fileName !== "string" ||
-      candidate.fileName.length < 1 ||
-      candidate.fileName.length > 255 ||
-      candidate.mediaType !== "image/png" ||
-      typeof candidate.data !== "string" ||
-      candidate.data.length > Math.ceil((10 * 1024 * 1024) / 3) * 4 ||
-      !/^[\da-z+/]+=*$/i.test(candidate.data)
-    ) {
-      throw new Error("The agent returned an invalid generated image.");
-    }
-    if (
-      context.scope !== "selection" ||
-      context.selectedKey !== candidate.sourceKey ||
-      allowedTargets.get(candidate.sourceKey)?.kind !== "image"
-    ) {
-      throw new Error("The generated image does not match the selected image.");
-    }
-    generatedImages.push({
-      sourceKey: candidate.sourceKey,
-      fileName: candidate.fileName,
-      mediaType: candidate.mediaType,
-      data: candidate.data,
-    });
-  }
-  return {
-    message: value.message,
-    changes,
-    ...(generatedImages.length > 0 ? { generatedImages } : {}),
-  };
-}
-
-function requestsWholeCanvas(prompt: string) {
-  const asksToArrange = /\b(?:arrange|rearrange|organize|reorganize|layout)\b/i.test(
-    prompt,
-  );
-  return (
-    /\b(?:whole|entire|all)\s+(?:of\s+the\s+)?canvas\b/i.test(prompt) ||
-    /\b(?:arrange|rearrange|organize|reorganize)\s+(?:everything|all(?:\s+items?)?)\b/i.test(
-      prompt,
-    ) ||
-    (asksToArrange && /\bcanvas\b/i.test(prompt))
-  );
-}
-
-function getAgentHistory(messages: ConversationMessage[]) {
-  return messages
-    .slice(-MAX_AGENT_HISTORY_MESSAGES)
-    .map(({ role, content }) => ({ role, content }));
-}
 
 type SidebarProps = {
   isOpen: boolean;
@@ -287,400 +80,20 @@ export default function Sidebar({
   onCommitLayout,
 }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
-  const [prompt, setPrompt] = useState("");
-  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
-  const [editingDraft, setEditingDraft] = useState("");
-  const [isPreparing, setIsPreparing] = useState(false);
-  const [selectedModelId, setSelectedModelId] = useState<AiModelId>(
-    AI_MODELS[0].id,
-  );
-  const [pendingProposal, setPendingProposal] = useState<{
-    changes: AgentCanvasChange[];
-    generatedImages: AgentGeneratedImage[];
-    context: AgentCanvasContext;
-    messageId: string;
-  } | null>(null);
-  const [isApplyingAgentChanges, setIsApplyingAgentChanges] = useState(false);
-  const [agentError, setAgentError] = useState<string | null>(null);
   const [isBlankPanelOpen, setIsBlankPanelOpen] = useState(false);
 
-  const preparationControllerRef = useRef<AbortController | null>(null);
-  const submissionLockRef = useRef(false);
-  const proposalActionRef = useRef(false);
-
-  const { attachments, addAttachments, removeAttachment } = useAttachments();
   const conversation = useAgentConversation(projectId);
-  const { messages, setMessages } = conversation;
+  const { messages } = conversation;
   const agentRun = useAgentRun("/api/ai");
-  const isGenerating = agentRun.status === "running" || isPreparing;
-
-  const isPromptEmpty = prompt.trim().length === 0;
-  const canEditMessages =
-    conversation.isReady &&
-    !isGenerating &&
-    !pendingProposal &&
-    !editingMessageId &&
-    isPromptEmpty &&
-    attachments.length === 0;
-  const canRetryMessages =
-    conversation.isReady &&
-    !isGenerating &&
-    pendingProposal === null &&
-    !editingMessageId &&
-    isPromptEmpty &&
-    attachments.length === 0;
-  const canResendEditedMessage =
-    conversation.isReady && !isGenerating && pendingProposal === null;
-  const showSuggestions =
-    conversation.isReady && messages.length === 0 && !isGenerating;
-
-  const { placeholderText, resetPlaceholder } =
-    usePromptPlaceholder(isPromptEmpty);
-
-  const handlePromptAction = async () => {
-    if (!conversation.isReady) return;
-    if (agentRun.status === "running") {
-      agentRun.stop();
-      return;
-    }
-    if (isApplyingAgentChanges) return;
-    if (preparationControllerRef.current) {
-      preparationControllerRef.current.abort();
-      return;
-    }
-    if (submissionLockRef.current) return;
-    if (editingMessageId) return;
-
-    const content = prompt.trim();
-    if (!content && attachments.length === 0) return;
-
-    const controller = new AbortController();
-    preparationControllerRef.current = controller;
-    submissionLockRef.current = true;
-    setIsPreparing(true);
-
-    try {
-      const serializedAttachments = await serializeAttachments(attachments);
-      if (controller.signal.aborted) return;
-      if (pendingProposal && !(await keepPendingProposal())) return;
-      if (controller.signal.aborted) return;
-
-      const context = getAgentCanvasContext(requestsWholeCanvas(content));
-      const model = getAiModel(selectedModelId);
-      if (!model) {
-        setAgentError("Choose a supported AI model.");
-        return;
-      }
-
-      const request: AgentRequest = {
-        modelId: selectedModelId,
-        projectId,
-        prompt: content,
-        history: getAgentHistory(messages),
-        context,
-        attachments: serializedAttachments,
-      };
-      const userMessage: ConversationMessage = {
-        id: crypto.randomUUID(),
-        role: "user",
-        content:
-          content ||
-          `Please review the attached file${attachments.length === 1 ? "" : "s"}.`,
-        request,
-      };
-
-      setMessages([...messages, userMessage]);
-      setAgentError(null);
-      const succeeded = await agentRun.start(request, async (data) => {
-        const result = parseAgentResponse(data, context);
-        const assistantMessage: ConversationMessage = {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: result.message,
-        };
-        setMessages((current) => [...current, assistantMessage]);
-        if (result.changes.length > 0 || result.generatedImages?.length) {
-          const generatedImages = result.generatedImages ?? [];
-          await onPreviewAgentChanges(result.changes, context, generatedImages);
-          setPendingProposal({
-            changes: result.changes,
-            generatedImages,
-            context,
-            messageId: assistantMessage.id,
-          });
-        }
-      });
-      if (succeeded) {
-        setPrompt("");
-        resetPlaceholder();
-        attachments.forEach(({ id }) => removeAttachment(id));
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setAgentError(
-          error instanceof Error
-            ? error.message
-            : "Could not read attachments or get a response from the selected model.",
-        );
-      }
-    } finally {
-      if (preparationControllerRef.current === controller) {
-        preparationControllerRef.current = null;
-      }
-      submissionLockRef.current = false;
-      setIsPreparing(false);
-    }
-  };
-
-  function handleEditMessage(messageId: string) {
-    if (
-      !conversation.isReady ||
-      isGenerating ||
-      pendingProposal ||
-      !isPromptEmpty ||
-      attachments.length
-    ) {
-      return;
-    }
-    const message = messages.find(
-      (candidate) => candidate.id === messageId && candidate.role === "user",
-    );
-    if (!message) return;
-
-    const model = message.request
-      ? getAiModel(message.request.modelId)
-      : null;
-    if (model) setSelectedModelId(model.id);
-    setEditingMessageId(message.id);
-    setEditingDraft(message.request?.prompt ?? message.content);
-    setAgentError(null);
-  }
-
-  function cancelMessageEdit() {
-    if (isGenerating) return;
-    setEditingMessageId(null);
-    setEditingDraft("");
-  }
-
-  async function handleResendEditedMessage(
-    messageId: string,
-    editedContent: string,
-  ) {
-    if (
-      !conversation.isReady ||
-      agentRun.status === "running" ||
-      submissionLockRef.current ||
-      pendingProposal
-    ) {
-      return;
-    }
-    const messageIndex = messages.findIndex(
-      (candidate) =>
-        candidate.id === messageId && candidate.role === "user",
-    );
-    if (messageIndex < 0) return;
-
-    const originalMessage = messages[messageIndex];
-    const originalRequest = originalMessage.request;
-    const modelId = originalRequest?.modelId ?? selectedModelId;
-    const model = getAiModel(modelId);
-    if (!model) {
-      setAgentError("Choose a supported AI model.");
-      return;
-    }
-
-    const previousMessages = messages.slice(0, messageIndex);
-    const context = originalRequest?.context ?? getAgentCanvasContext();
-    const request: AgentRequest = {
-      modelId: model.id,
-      projectId: originalRequest?.projectId ?? projectId,
-      prompt: editedContent.trim(),
-      history: getAgentHistory(previousMessages),
-      context,
-      attachments: originalRequest?.attachments ?? [],
-    };
-    const userMessage: ConversationMessage = {
-      id: originalMessage.id,
-      role: "user",
-      content:
-        request.prompt ||
-        `Please review the attached file${request.attachments.length === 1 ? "" : "s"}.`,
-      request,
-    };
-
-    setEditingDraft(editedContent);
-    setSelectedModelId(model.id);
-    setAgentError(null);
-    submissionLockRef.current = true;
-
-    try {
-      await agentRun.start(request, async (data) => {
-        const result = parseAgentResponse(data, context);
-        const assistantMessage: ConversationMessage = {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: result.message,
-        };
-        setMessages([...previousMessages, userMessage, assistantMessage]);
-        setEditingMessageId(null);
-        setEditingDraft("");
-        if (result.changes.length > 0 || result.generatedImages?.length) {
-          const generatedImages = result.generatedImages ?? [];
-          await onPreviewAgentChanges(
-            result.changes,
-            context,
-            generatedImages,
-          );
-          setPendingProposal({
-            changes: result.changes,
-            generatedImages,
-            context,
-            messageId: assistantMessage.id,
-          });
-        }
-      });
-    } catch (error) {
-      setAgentError(
-        error instanceof Error
-          ? error.message
-          : "Could not resend the edited message.",
-      );
-    } finally {
-      submissionLockRef.current = false;
-    }
-  }
-
-  async function handleRetryMessage(messageId: string) {
-    if (
-      !conversation.isReady ||
-      agentRun.status === "running" ||
-      submissionLockRef.current ||
-      pendingProposal ||
-      editingMessageId ||
-      !isPromptEmpty ||
-      attachments.length > 0
-    ) {
-      return;
-    }
-    const targetIndex = messages.findIndex((message) => message.id === messageId);
-    if (targetIndex < 0) return;
-
-    let userIndex = targetIndex;
-    if (messages[targetIndex].role === "assistant") {
-      userIndex -= 1;
-      while (userIndex >= 0 && messages[userIndex].role !== "user") {
-        userIndex -= 1;
-      }
-    }
-    const savedRequest =
-      userIndex >= 0 ? messages[userIndex].request : undefined;
-    if (!savedRequest) {
-      setAgentError("This message can't be retried. Edit and resend its prompt.");
-      return;
-    }
-    const request = {
-      ...savedRequest,
-      history: getAgentHistory(messages.slice(0, userIndex)),
-    };
-
-    const model = getAiModel(request.modelId);
-    if (model) setSelectedModelId(model.id);
-    setAgentError(null);
-    submissionLockRef.current = true;
-
-    try {
-      await agentRun.start(request, async (data) => {
-        const result = parseAgentResponse(data, request.context);
-        const assistantMessage: ConversationMessage = {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: result.message,
-        };
-        setMessages([
-          ...messages.slice(0, userIndex + 1),
-          assistantMessage,
-        ]);
-        if (result.changes.length > 0 || result.generatedImages?.length) {
-          const generatedImages = result.generatedImages ?? [];
-          await onPreviewAgentChanges(
-            result.changes,
-            request.context,
-            generatedImages,
-          );
-          setPendingProposal({
-            changes: result.changes,
-            generatedImages,
-            context: request.context,
-            messageId: assistantMessage.id,
-          });
-        }
-      });
-    } catch (error) {
-      setAgentError(
-        error instanceof Error
-          ? error.message
-          : "Could not retry the selected model response.",
-      );
-    } finally {
-      submissionLockRef.current = false;
-    }
-  }
-
-  async function keepPendingProposal() {
-    if (!pendingProposal || proposalActionRef.current) return false;
-    proposalActionRef.current = true;
-    setAgentError(null);
-    setIsApplyingAgentChanges(true);
-    try {
-      const checkpointId = await onKeepAgentChanges();
-      setMessages((current) =>
-        current.map((message) =>
-          message.id === pendingProposal.messageId
-            ? { ...message, checkpointId }
-            : message,
-        ),
-      );
-      setPendingProposal(null);
-      return true;
-    } catch (error) {
-      setAgentError(
-        error instanceof Error
-          ? error.message
-          : "Could not apply the proposed canvas changes.",
-      );
-      return false;
-    } finally {
-      proposalActionRef.current = false;
-      setIsApplyingAgentChanges(false);
-    }
-  }
-
-  async function discardPendingProposal() {
-    if (!pendingProposal || proposalActionRef.current) return;
-    proposalActionRef.current = true;
-    setAgentError(null);
-    setIsApplyingAgentChanges(true);
-    try {
-      await onDiscardAgentChanges();
-      setPendingProposal(null);
-    } catch (error) {
-      setAgentError(
-        error instanceof Error
-          ? error.message
-          : "Could not decline the proposed canvas changes.",
-      );
-    } finally {
-      proposalActionRef.current = false;
-      setIsApplyingAgentChanges(false);
-    }
-  }
-
-  useEffect(
-    () => () => {
-      preparationControllerRef.current?.abort();
-    },
-    [],
-  );
+  const session = useAgentSession({
+    projectId,
+    conversation,
+    agentRun,
+    getAgentCanvasContext,
+    onPreviewAgentChanges,
+    onKeepAgentChanges,
+    onDiscardAgentChanges,
+  });
 
   const tabs: { id: SidebarTab; label: string }[] = [
     { id: "agent", label: "Agent" },
@@ -747,39 +160,41 @@ export default function Sidebar({
                 steps={agentRun.steps}
                 error={agentRun.error}
                 onStop={agentRun.stop}
-                modelLabel={getAiModel(selectedModelId)?.label ?? "AI"}
-                canEditMessages={canEditMessages}
-                canRetryMessages={canRetryMessages}
-                canResendEditedMessage={canResendEditedMessage}
-                editingMessageId={editingMessageId}
-                editingDraft={editingDraft}
-                onEditMessage={handleEditMessage}
-                onEditDraftChange={setEditingDraft}
-                onCancelEditMessage={cancelMessageEdit}
+                modelLabel={getAiModel(session.selectedModelId)?.label ?? "AI"}
+                canEditMessages={session.canEditMessages}
+                canRetryMessages={session.canRetryMessages}
+                canResendEditedMessage={session.canResendEditedMessage}
+                editingMessageId={session.editingMessageId}
+                editingDraft={session.editingDraft}
+                onEditMessage={session.handleEditMessage}
+                onEditDraftChange={session.setEditingDraft}
+                onCancelEditMessage={session.cancelMessageEdit}
                 onResendEditedMessage={(messageId, content) =>
-                  void handleResendEditedMessage(messageId, content)
+                  void session.handleResendEditedMessage(messageId, content)
                 }
                 onRetryMessage={(messageId) =>
-                  void handleRetryMessage(messageId)
+                  void session.handleRetryMessage(messageId)
                 }
                 canRestoreCheckpoints={
-                  canRetryMessages && !isApplyingAgentChanges
+                  session.canRetryMessages && !session.isApplyingAgentChanges
                 }
                 onRestoreCheckpoint={onRestoreAgentCheckpoint}
               />
 
               <div className="shrink-0 p-1">
                 <PromptSuggestions
-                  visible={showSuggestions}
-                  onSelect={setPrompt}
+                  visible={session.showSuggestions}
+                  onSelect={session.setPrompt}
                 />
 
                 <ChangeReviewBar
-                  changes={pendingProposal?.changes ?? null}
-                  generatedImages={pendingProposal?.generatedImages ?? []}
-                  isApplying={isApplyingAgentChanges || isGenerating}
-                  onApply={() => void keepPendingProposal()}
-                  onDiscard={() => void discardPendingProposal()}
+                  changes={session.pendingProposal?.changes ?? null}
+                  generatedImages={session.pendingProposal?.generatedImages ?? []}
+                  isApplying={
+                    session.isApplyingAgentChanges || session.isGenerating
+                  }
+                  onApply={() => void session.keepPendingProposal()}
+                  onDiscard={() => void session.discardPendingProposal()}
                 />
 
                 {conversation.isLoading && (
@@ -795,30 +210,30 @@ export default function Sidebar({
                     {conversation.error}
                   </p>
                 )}
-                {agentError && (
+                {session.agentError && (
                   <p
                     role="alert"
                     className="mb-1 rounded font-semibold bg-red-700 px-2 py-1 text-[10px] leading-3 text-white"
                   >
-                    {agentError}
+                    {session.agentError}
                   </p>
                 )}
 
                 <PromptComposer
-                  prompt={prompt}
-                  placeholderText={placeholderText}
-                  attachments={attachments}
-                  isGenerating={isGenerating}
-                  isApplyingChanges={isApplyingAgentChanges}
+                  prompt={session.prompt}
+                  placeholderText={session.placeholderText}
+                  attachments={session.attachments}
+                  isGenerating={session.isGenerating}
+                  isApplyingChanges={session.isApplyingAgentChanges}
                   conversationReady={conversation.isReady}
-                  isEditingMessage={editingMessageId !== null}
-                  selectedModelId={selectedModelId}
-                  onModelChange={setSelectedModelId}
-                  onPromptChange={setPrompt}
-                  onResetPlaceholder={resetPlaceholder}
-                  onFilesSelected={addAttachments}
-                  onRemoveAttachment={removeAttachment}
-                  onPromptAction={() => void handlePromptAction()}
+                  isEditingMessage={session.editingMessageId !== null}
+                  selectedModelId={session.selectedModelId}
+                  onModelChange={session.setSelectedModelId}
+                  onPromptChange={session.setPrompt}
+                  onResetPlaceholder={session.resetPlaceholder}
+                  onFilesSelected={session.addAttachments}
+                  onRemoveAttachment={session.removeAttachment}
+                  onPromptAction={() => void session.handlePromptAction()}
                   onOpenPanel={() => setIsBlankPanelOpen(true)}
                 />
               </div>

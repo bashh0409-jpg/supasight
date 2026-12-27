@@ -5,14 +5,16 @@ import { Globe, Pause, Play } from "lucide-react";
 import NextImage from "next/image";
 
 import {
+  type CanvasFrameBounds,
+  type CanvasImage,
+  type CanvasShape,
+} from "./canvas-model";
+import {
   CANVAS_RESIZE_HANDLES,
   getCanvasSiteBrandIcon,
   getSafeCanvasLinkUrl,
   isCanvasVideoType,
-  type CanvasFrameBounds,
-  type CanvasImage,
-  type CanvasShape,
-} from "./canvas-helpers";
+} from "./canvas-media";
 
 type CanvasItemsProps = {
   activeTool: string;

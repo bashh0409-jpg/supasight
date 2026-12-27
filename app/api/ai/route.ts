@@ -1,15 +1,19 @@
 import { createClient } from "@/lib/supabase/server";
 import { CANVAS_IMAGE_MAX_SIZE } from "@/lib/canvas-media";
+import { UUID_PATTERN } from "@/lib/ids";
 import { createR2ReadUrl } from "@/lib/cloudflare/r2";
+import {
+  API_MAX_AGENT_ATTACHMENT_BYTES,
+  MAX_AGENT_PROMPT_LENGTH,
+  parseAgentAttachments,
+  parseAgentCanvasContext,
+  parseAgentHistory,
+} from "@/lib/ai/agent-request";
 import { getAiModel } from "@/lib/ai/models";
 import { FalImageError, removeImageBackground } from "@/lib/ai/fal-image";
 import { AiProviderError } from "@/lib/ai/provider";
 import { streamCanvasAgentResponse } from "@/lib/ai/provider-stream";
 import type {
-  AgentAttachment,
-  AgentCanvasContext,
-  AgentCanvasItemContext,
-  AgentConversationTurn,
   AgentGeneratedImage,
   AgentResponse,
   AgentRequest,
@@ -18,27 +22,7 @@ import type {
 export const maxDuration = 120;
 
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
-const MAX_PROMPT_LENGTH = 4000;
-const MAX_HISTORY_LENGTH = 12;
-const MAX_CONTEXT_ITEMS = 200;
-const MAX_ATTACHMENTS = 8;
-const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
-const PROJECT_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const ITEM_KEY_PATTERN =
-  /^(?:image:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shape:\d+)$/i;
-const ALLOWED_IMAGE_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-]);
-const ALLOWED_TEXT_TYPES = new Set([
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-]);
+const PROJECT_ID_PATTERN = UUID_PATTERN;
 
 type AgentEvent =
   | {
@@ -233,147 +217,6 @@ function errorResponse(message: string, status: number) {
   });
 }
 
-function parseContext(value: unknown): AgentCanvasContext | null {
-  if (
-    !isRecord(value) ||
-    (value.scope !== "selection" && value.scope !== "canvas") ||
-    (value.scope === "canvas" && value.selectedKey !== null) ||
-    (value.selectedKey !== null &&
-      (typeof value.selectedKey !== "string" ||
-        !ITEM_KEY_PATTERN.test(value.selectedKey))) ||
-    !Array.isArray(value.items) ||
-    value.items.length > MAX_CONTEXT_ITEMS
-  ) {
-    return null;
-  }
-
-  const keys = new Set<string>();
-  const items: AgentCanvasItemContext[] = [];
-  for (const candidate of value.items) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.key !== "string" ||
-      !ITEM_KEY_PATTERN.test(candidate.key) ||
-      keys.has(candidate.key) ||
-      typeof candidate.name !== "string" ||
-      candidate.name.length > 255 ||
-      !["image", "video", "frame", "shape", "link"].includes(
-        candidate.kind as string,
-      ) ||
-      typeof candidate.x !== "number" ||
-      !Number.isFinite(candidate.x) ||
-      typeof candidate.y !== "number" ||
-      !Number.isFinite(candidate.y) ||
-      typeof candidate.width !== "number" ||
-      !Number.isFinite(candidate.width) ||
-      candidate.width <= 0 ||
-      candidate.width > 20_000 ||
-      typeof candidate.height !== "number" ||
-      !Number.isFinite(candidate.height) ||
-      candidate.height <= 0 ||
-      candidate.height > 20_000 ||
-      typeof candidate.editable !== "boolean" ||
-      (candidate.fill !== undefined &&
-        (typeof candidate.fill !== "string" ||
-          !/^#[\da-f]{6}$/i.test(candidate.fill)))
-    ) {
-      return null;
-    }
-
-    keys.add(candidate.key);
-    items.push({
-      key: candidate.key,
-      name: candidate.name,
-      kind: candidate.kind as AgentCanvasItemContext["kind"],
-      x: candidate.x,
-      y: candidate.y,
-      width: candidate.width,
-      height: candidate.height,
-      ...(typeof candidate.fill === "string" ? { fill: candidate.fill } : {}),
-      editable: candidate.editable,
-    });
-  }
-
-  if (value.selectedKey !== null && !keys.has(value.selectedKey)) return null;
-  return {
-    scope: value.scope,
-    selectedKey: value.selectedKey,
-    items,
-  };
-}
-
-function parseHistory(value: unknown): AgentConversationTurn[] | null {
-  if (!Array.isArray(value) || value.length > MAX_HISTORY_LENGTH) return null;
-  const history: AgentConversationTurn[] = [];
-  for (const turn of value) {
-    if (
-      !isRecord(turn) ||
-      (turn.role !== "user" && turn.role !== "assistant") ||
-      typeof turn.content !== "string" ||
-      turn.content.length > MAX_PROMPT_LENGTH
-    ) {
-      return null;
-    }
-    history.push({ role: turn.role, content: turn.content });
-  }
-  return history;
-}
-
-function parseAttachments(value: unknown): AgentAttachment[] | null {
-  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS) return null;
-  const attachments: AgentAttachment[] = [];
-  let totalBytes = 0;
-  for (const candidate of value) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.kind !== "string" ||
-      typeof candidate.name !== "string" ||
-      candidate.name.length < 1 ||
-      candidate.name.length > 255 ||
-      typeof candidate.mediaType !== "string"
-    ) {
-      return null;
-    }
-    if (
-      candidate.kind === "image" &&
-      ALLOWED_IMAGE_TYPES.has(candidate.mediaType) &&
-      typeof candidate.data === "string" &&
-      /^[\da-z+/]+=*$/i.test(candidate.data)
-    ) {
-      const bytes = Math.floor((candidate.data.length * 3) / 4);
-      totalBytes += bytes;
-      if (bytes > MAX_ATTACHMENT_BYTES || totalBytes > MAX_ATTACHMENT_BYTES) {
-        return null;
-      }
-      attachments.push({
-        kind: "image",
-        name: candidate.name,
-        mediaType: candidate.mediaType,
-        data: candidate.data,
-      });
-      continue;
-    }
-    if (
-      candidate.kind === "text" &&
-      ALLOWED_TEXT_TYPES.has(candidate.mediaType) &&
-      typeof candidate.text === "string" &&
-      candidate.text.length <= 100_000
-    ) {
-      totalBytes += new TextEncoder().encode(candidate.text).length;
-      if (totalBytes > MAX_ATTACHMENT_BYTES) return null;
-      attachments.push({
-        kind: "text",
-        name: candidate.name,
-        mediaType: candidate.mediaType,
-        text: candidate.text,
-      });
-      continue;
-    }
-    return null;
-  }
-  return attachments;
-}
-
 function parseRequest(value: unknown): AgentRequest | null {
   if (
     !isRecord(value) ||
@@ -383,13 +226,16 @@ function parseRequest(value: unknown): AgentRequest | null {
       (typeof value.projectId !== "string" ||
         !PROJECT_ID_PATTERN.test(value.projectId))) ||
     typeof value.prompt !== "string" ||
-    value.prompt.length > MAX_PROMPT_LENGTH
+    value.prompt.length > MAX_AGENT_PROMPT_LENGTH
   ) {
     return null;
   }
-  const history = parseHistory(value.history);
-  const context = parseContext(value.context);
-  const attachments = parseAttachments(value.attachments);
+  const history = parseAgentHistory(value.history);
+  const context = parseAgentCanvasContext(value.context);
+  const attachments = parseAgentAttachments(
+    value.attachments,
+    API_MAX_AGENT_ATTACHMENT_BYTES,
+  );
   if (!history || !context || !attachments) return null;
   if (!value.prompt.trim() && attachments.length === 0) return null;
 

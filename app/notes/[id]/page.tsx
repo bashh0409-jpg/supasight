@@ -3,6 +3,7 @@ import Link from "next/link";
 import { io } from "next/cache";
 import { connection } from "next/server";
 import { cache } from "react";
+import { isUuid } from "@/lib/ids";
 import { createClient } from "@/lib/supabase/server";
 import { createPageMetadata } from "../../metadata";
 
@@ -17,9 +18,7 @@ type SharedNoteResult =
   | { note: null; unavailableMessage: string };
 
 function isNoteId(value: string) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-    value,
-  );
+  return isUuid(value);
 }
 
 const getSharedNote = cache(

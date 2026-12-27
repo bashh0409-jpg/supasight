@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { isUuid } from "@/lib/ids";
+import { isShareEmail, isShareMode, type ShareMode } from "@/lib/share";
 import { createClient } from "@/lib/supabase/server";
 
 export type Note = {
@@ -12,7 +14,7 @@ export type Note = {
   updatedAt: string;
 };
 
-export type NoteShareMode = "private" | "everyone" | "specific";
+export type NoteShareMode = ShareMode;
 export type NoteMenuAction =
   | "pin"
   | "unpin"
@@ -31,16 +33,11 @@ type NoteRow = {
 };
 
 function isNoteId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      value,
-    )
-  );
+  return isUuid(value);
 }
 
 function isNoteShareMode(value: unknown): value is NoteShareMode {
-  return value === "private" || value === "everyone" || value === "specific";
+  return isShareMode(value);
 }
 
 function getNoteErrorMessage(code: string, message: string) {
@@ -432,14 +429,11 @@ export async function saveNoteSharingSettings(
   const normalizedEmails = [
     ...new Set(emails.map((email) => email.trim().toLowerCase())),
   ];
-  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (
     mode === "specific" &&
     (normalizedEmails.length === 0 ||
       normalizedEmails.length > 50 ||
-      normalizedEmails.some(
-        (email) => email.length > 254 || !emailPattern.test(email),
-      ))
+      normalizedEmails.some((email) => !isShareEmail(email)))
   ) {
     return {
       error:

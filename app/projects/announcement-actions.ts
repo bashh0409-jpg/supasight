@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { isUuid } from "@/lib/ids";
 import { createClient } from "@/lib/supabase/server";
 
 const ANNOUNCEMENT_TITLE_MAX_LENGTH = 120;
@@ -14,12 +15,7 @@ export type FeatureAnnouncement = {
 };
 
 function isAnnouncementId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      value,
-    )
-  );
+  return isUuid(value);
 }
 
 function getAnnouncementErrorMessage(

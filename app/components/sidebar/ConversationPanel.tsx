@@ -273,7 +273,7 @@ export default function ConversationPanel({
                       )}
                     </div>
                   ) : message.role === "assistant" ? (
-                    <div className="min-w-0 break-words text-xs leading-tight [overflow-wrap:anywhere]">
+                    <div className="min-w-0 break-words text-xs leading-4 [overflow-wrap:anywhere]">
                       <ReactMarkdown
                         components={{
                           p: ({ children }) => (
@@ -310,8 +310,11 @@ export default function ConversationPanel({
                               {children}
                             </pre>
                           ),
-                          code: ({ children }) => (
-                            <code className="rounded bg-black/20 px-1">
+                          code: ({ children, className, node, ...props }) => (
+                            <code
+                              {...props}
+                              className={`rounded-sm mx-0.5 border border-amber-400/20 bg-amber-400/10 px-0.5 font-mono text-[0.875em] text-amber-300 ${className ?? ""}`}
+                            >
                               {children}
                             </code>
                           ),
@@ -359,7 +362,7 @@ export default function ConversationPanel({
                           className="rounded font-semibold text-white px-1.5 py-0.5 text-[10px] transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
                           onClick={onCancelEditMessage}
                         >
-                         Cancel
+                          Cancel
                         </button>
                         <button
                           type="button"
@@ -370,34 +373,35 @@ export default function ConversationPanel({
                           onClick={() =>
                             onResendEditedMessage(message.id, editingDraft)
                           }
-                        >Save
+                        >
+                          Save
                         </button>
                       </>
                     ) : (
                       <>
-                      <button
-                        type="button"
-                        aria-label="Edit and resend message"
-                        title="Edit and resend"
-                        disabled={!canEditMessages}
-                        className="rounded p-1 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-                        onClick={() => onEditMessage(message.id)}
-                      >
-                        <Pencil size={12} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Retry message"
-                        title="Retry message"
-                        disabled={
-                          !canRetryMessages ||
-                          !retryableMessageIds.has(message.id)
-                        }
-                        className="rounded p-1 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
-                        onClick={() => onRetryMessage(message.id)}
-                      >
-                        <RotateCcw size={12} aria-hidden="true" />
-                      </button>
+                        <button
+                          type="button"
+                          aria-label="Edit and resend message"
+                          title="Edit and resend"
+                          disabled={!canEditMessages}
+                          className="rounded p-1 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                          onClick={() => onEditMessage(message.id)}
+                        >
+                          <Pencil size={12} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Retry message"
+                          title="Retry message"
+                          disabled={
+                            !canRetryMessages ||
+                            !retryableMessageIds.has(message.id)
+                          }
+                          className="rounded p-1 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                          onClick={() => onRetryMessage(message.id)}
+                        >
+                          <RotateCcw size={12} aria-hidden="true" />
+                        </button>
                       </>
                     )
                   ) : (

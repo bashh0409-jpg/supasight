@@ -3,7 +3,8 @@
 import type { FormEvent as ReactFormEvent } from "react";
 
 import AnimatedModal from "../components/AnimatedModal";
-import { formatCanvasImageDate, type CanvasImage } from "./canvas-helpers";
+import { type CanvasImage } from "./canvas-model";
+import { formatCanvasImageDate } from "./canvas-media";
 
 type CanvasModalsProps = {
   isLinkImportOpen: boolean;

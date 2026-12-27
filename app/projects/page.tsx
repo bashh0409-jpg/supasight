@@ -194,7 +194,7 @@ async function ProjectsContent({
           <h1 className="text-sm bg-white font-semibold">Archive</h1>
         </header>
         <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {projects.map((project) => (
+          {sortedProjects.map((project) => (
             <ProjectCard
               key={`${project.id}:${project.title}:${project.isPinned}:${project.isArchived}`}
               {...project}

@@ -2,7 +2,8 @@ import "server-only";
 
 import { createFalClient } from "@fal-ai/client";
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+import { CANVAS_IMAGE_MAX_SIZE } from "@/lib/canvas-media";
+
 const BACKGROUND_REMOVAL_MODEL = "fal-ai/birefnet/v2";
 
 export class FalImageError extends Error {
@@ -14,7 +15,7 @@ export class FalImageError extends Error {
 
 async function readLimitedImage(response: Response) {
   const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_BYTES) {
+  if (Number.isFinite(contentLength) && contentLength > CANVAS_IMAGE_MAX_SIZE) {
     await response.body?.cancel();
     throw new FalImageError(
       "The background-removal result exceeds the app's 10 MB image limit.",
@@ -31,7 +32,7 @@ async function readLimitedImage(response: Response) {
     const { done, value } = await reader.read();
     if (done) break;
     totalBytes += value.byteLength;
-    if (totalBytes > MAX_IMAGE_BYTES) {
+    if (totalBytes > CANVAS_IMAGE_MAX_SIZE) {
       await reader.cancel();
       throw new FalImageError(
         "The background-removal result exceeds the app's 10 MB image limit.",
@@ -57,7 +58,7 @@ export async function removeImageBackground(
       "Background removal is not configured. Set FAL_KEY on the server.",
     );
   }
-  if (source.size < 1 || source.size > MAX_IMAGE_BYTES) {
+  if (source.size < 1 || source.size > CANVAS_IMAGE_MAX_SIZE) {
     throw new FalImageError("The selected image must be 10 MB or smaller.");
   }
 

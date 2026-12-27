@@ -9,15 +9,16 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import {
+  CLIENT_MAX_AGENT_ATTACHMENT_BYTES,
+  MAX_AGENT_PROMPT_LENGTH,
+  parseAgentAttachments,
+  parseAgentCanvasContext,
+  parseAgentHistory,
+} from "@/lib/ai/agent-request";
 import { getAiModel } from "@/lib/ai/models";
 import { createClient } from "@/lib/supabase/client";
-import type {
-  AgentAttachment,
-  AgentCanvasContext,
-  AgentCanvasItemContext,
-  AgentConversationTurn,
-  AgentRequest,
-} from "@/lib/ai/types";
+import type { AgentRequest } from "@/lib/ai/types";
 import type { ConversationMessage } from "./types";
 
 type MessageState = {
@@ -35,178 +36,8 @@ type SaveSnapshot = {
   serialized: string;
 };
 
-const ITEM_KEY_PATTERN =
-  /^(?:image:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|shape:\d+)$/i;
-const IMAGE_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-]);
-const TEXT_TYPES = new Set([
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-]);
-const ITEM_KINDS: AgentCanvasItemContext["kind"][] = [
-  "image",
-  "video",
-  "frame",
-  "shape",
-  "link",
-];
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function isCanvasItemKind(
-  value: unknown,
-): value is AgentCanvasItemContext["kind"] {
-  return (
-    typeof value === "string" && ITEM_KINDS.some((kind) => kind === value)
-  );
-}
-
-function parseSavedContext(value: unknown): AgentCanvasContext | null {
-  if (
-    !isRecord(value) ||
-    (value.scope !== "selection" && value.scope !== "canvas") ||
-    (value.selectedKey !== null &&
-      (typeof value.selectedKey !== "string" ||
-        !ITEM_KEY_PATTERN.test(value.selectedKey))) ||
-    (value.scope === "canvas" && value.selectedKey !== null) ||
-    !Array.isArray(value.items) ||
-    value.items.length > 200
-  ) {
-    return null;
-  }
-
-  const items: AgentCanvasItemContext[] = [];
-  const keys = new Set<string>();
-  for (const candidate of value.items) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.key !== "string" ||
-      !ITEM_KEY_PATTERN.test(candidate.key) ||
-      keys.has(candidate.key) ||
-      typeof candidate.name !== "string" ||
-      candidate.name.length > 255 ||
-      !isCanvasItemKind(candidate.kind) ||
-      typeof candidate.x !== "number" ||
-      !Number.isFinite(candidate.x) ||
-      typeof candidate.y !== "number" ||
-      !Number.isFinite(candidate.y) ||
-      typeof candidate.width !== "number" ||
-      !Number.isFinite(candidate.width) ||
-      candidate.width <= 0 ||
-      candidate.width > 20_000 ||
-      typeof candidate.height !== "number" ||
-      !Number.isFinite(candidate.height) ||
-      candidate.height <= 0 ||
-      candidate.height > 20_000 ||
-      typeof candidate.editable !== "boolean" ||
-      (candidate.fill !== undefined &&
-        (typeof candidate.fill !== "string" ||
-          !/^#[\da-f]{6}$/i.test(candidate.fill)))
-    ) {
-      return null;
-    }
-
-    keys.add(candidate.key);
-    items.push({
-      key: candidate.key,
-      name: candidate.name,
-      kind: candidate.kind,
-      x: candidate.x,
-      y: candidate.y,
-      width: candidate.width,
-      height: candidate.height,
-      ...(typeof candidate.fill === "string" ? { fill: candidate.fill } : {}),
-      editable: candidate.editable,
-    });
-  }
-
-  if (
-    typeof value.selectedKey === "string" &&
-    !keys.has(value.selectedKey)
-  ) {
-    return null;
-  }
-  return {
-    scope: value.scope,
-    selectedKey: value.selectedKey,
-    items,
-  };
-}
-
-function parseSavedHistory(value: unknown): AgentConversationTurn[] | null {
-  if (!Array.isArray(value) || value.length > 12) return null;
-  const history: AgentConversationTurn[] = [];
-  for (const turn of value) {
-    if (
-      !isRecord(turn) ||
-      (turn.role !== "user" && turn.role !== "assistant") ||
-      typeof turn.content !== "string" ||
-      turn.content.length > 4000
-    ) {
-      return null;
-    }
-    history.push({ role: turn.role, content: turn.content });
-  }
-  return history;
-}
-
-function parseSavedAttachments(value: unknown): AgentAttachment[] | null {
-  if (!Array.isArray(value) || value.length > 8) return null;
-  const attachments: AgentAttachment[] = [];
-  let totalBytes = 0;
-  for (const attachment of value) {
-    if (
-      !isRecord(attachment) ||
-      typeof attachment.name !== "string" ||
-      attachment.name.length < 1 ||
-      attachment.name.length > 255 ||
-      typeof attachment.mediaType !== "string"
-    ) {
-      return null;
-    }
-    if (
-      attachment.kind === "image" &&
-      IMAGE_TYPES.has(attachment.mediaType) &&
-      typeof attachment.data === "string" &&
-      /^[\da-z+/]+=*$/i.test(attachment.data)
-    ) {
-      totalBytes += Math.floor((attachment.data.length * 3) / 4);
-      if (totalBytes > 4 * 1024 * 1024) return null;
-      attachments.push({
-        kind: "image",
-        name: attachment.name,
-        mediaType: attachment.mediaType,
-        data: attachment.data,
-      });
-      continue;
-    }
-    if (
-      attachment.kind === "text" &&
-      TEXT_TYPES.has(attachment.mediaType) &&
-      typeof attachment.text === "string" &&
-      attachment.text.length <= 100_000
-    ) {
-      totalBytes += new TextEncoder().encode(attachment.text).length;
-      if (totalBytes > 4 * 1024 * 1024) return null;
-      attachments.push({
-        kind: "text",
-        name: attachment.name,
-        mediaType: attachment.mediaType,
-        text: attachment.text,
-      });
-      continue;
-    }
-    return null;
-  }
-  return attachments;
 }
 
 function parseSavedRequest(value: unknown, projectId: string | null) {
@@ -219,13 +50,16 @@ function parseSavedRequest(value: unknown, projectId: string | null) {
     !model ||
     value.projectId !== projectId ||
     typeof value.prompt !== "string" ||
-    value.prompt.length > 4000
+    value.prompt.length > MAX_AGENT_PROMPT_LENGTH
   ) {
     return null;
   }
-  const history = parseSavedHistory(value.history);
-  const context = parseSavedContext(value.context);
-  const attachments = parseSavedAttachments(value.attachments);
+  const history = parseAgentHistory(value.history);
+  const context = parseAgentCanvasContext(value.context);
+  const attachments = parseAgentAttachments(
+    value.attachments,
+    CLIENT_MAX_AGENT_ATTACHMENT_BYTES,
+  );
   if (!history || !context || !attachments) return null;
   return {
     modelId: model.id,

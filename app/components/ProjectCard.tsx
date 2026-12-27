@@ -12,15 +12,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import LogoGradient from "./LogoGradient";
 import AnimatedModal from "./AnimatedModal";
+import ActionFlyout from "./ActionFlyout";
+import { useFlyoutMenu } from "./useFlyoutMenu";
 import ShareProjectModal from "./ShareProjectModal";
 import {
   performProjectMenuAction,
@@ -64,65 +60,22 @@ const ProjectCard = ({
     ProjectMenuAction | "rename" | null
   >(null);
   const [error, setError] = useState<string | null>(null);
-  const [menuPlacement, setMenuPlacement] = useState<"above" | "below">(
-    "below",
-  );
-  const [menuMaxHeight, setMenuMaxHeight] = useState<number | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const flyoutRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const {
+    menuRef,
+    menuButtonRef,
+    flyoutRef,
+    placement: menuPlacement,
+    maxHeight: menuMaxHeight,
+  } = useFlyoutMenu({
+    open: menuOpen,
+    onClose: () => setMenuOpen(false),
+    dismissWhen: menuOpen || renameOpen,
+    remeasure: error,
+  });
   const currentTitle = projectUpdates.title ?? title;
   const projectHref = createProjectUrl(currentTitle, id);
   const isPinned = projectUpdates.isPinned ?? initialIsPinned;
-
-  useEffect(() => {
-    if (!menuOpen && !renameOpen) return;
-
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (!menuRef.current?.contains(event.target)) setMenuOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-
-    document.addEventListener("pointerdown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [menuOpen, renameOpen]);
-
-  useLayoutEffect(() => {
-    if (!menuOpen) return;
-
-    const updatePlacement = () => {
-      const button = menuButtonRef.current;
-      const flyout = flyoutRef.current;
-      if (!button || !flyout) return;
-
-      const buttonRect = button.getBoundingClientRect();
-      const spaceAbove = Math.max(0, buttonRect.top - 8);
-      const spaceBelow = Math.max(0, window.innerHeight - buttonRect.bottom - 8);
-      const openAbove =
-        spaceBelow < flyout.scrollHeight && spaceAbove > spaceBelow;
-
-      setMenuPlacement(openAbove ? "above" : "below");
-      setMenuMaxHeight(openAbove ? spaceAbove : spaceBelow);
-    };
-
-    updatePlacement();
-    window.addEventListener("resize", updatePlacement);
-    window.addEventListener("scroll", updatePlacement, true);
-
-    return () => {
-      window.removeEventListener("resize", updatePlacement);
-      window.removeEventListener("scroll", updatePlacement, true);
-    };
-  }, [menuOpen, error]);
 
   useEffect(() => {
     if (renameOpen) renameInputRef.current?.focus();
@@ -306,18 +259,11 @@ const ProjectCard = ({
             <EllipsisVertical size={16} aria-hidden="true" />
           </button>
           {menuOpen && (
-            <div
-              ref={flyoutRef}
-              role="menu"
-              aria-label={`Actions for ${currentTitle}`}
-              style={
-                menuMaxHeight === null
-                  ? undefined
-                  : { maxHeight: `${menuMaxHeight}px` }
-              }
-              className={`absolute right-0 z-10 flex w-36 flex-col gap-1 overflow-y-auto overscroll-contain rounded-lg border border-black/10 bg-white p-1 text-xs font-medium text-black shadow-lg ${
-                menuPlacement === "above" ? "bottom-full mb-1" : "top-full mt-1"
-              }`}
+            <ActionFlyout
+              flyoutRef={flyoutRef}
+              ariaLabel={`Actions for ${currentTitle}`}
+              placement={menuPlacement}
+              maxHeight={menuMaxHeight}
             >
               {isOwner && (
                 <button
@@ -417,7 +363,7 @@ const ProjectCard = ({
                   {error}
                 </p>
               )}
-            </div>
+            </ActionFlyout>
           )}
         </div>
       </div>

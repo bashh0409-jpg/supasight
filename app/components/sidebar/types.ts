@@ -18,7 +18,6 @@ export type ConversationMessage = {
   checkpointId?: string;
 };
 
-export type ChangeDecision = "allowed" | "rejected" | "reviewing" | null;
 export type { AgentCanvasChange, AgentCanvasContext };
 
 export type SidebarSearchResult = {

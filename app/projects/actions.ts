@@ -2,6 +2,8 @@
 
 import { randomInt } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { isUuid } from "@/lib/ids";
+import { isShareEmail, isShareMode, type ShareMode } from "@/lib/share";
 import { createClient } from "@/lib/supabase/server";
 import { MAX_PROJECT_NAME_LENGTH } from "./constants";
 
@@ -59,7 +61,7 @@ export type ProjectNameResult = {
   canEdit?: boolean;
 };
 
-export type ProjectShareMode = "private" | "everyone" | "specific";
+export type ProjectShareMode = ShareMode;
 
 export type ProjectSharingSettingsResult =
   | { error: null; mode: ProjectShareMode; emails: string[] }
@@ -79,16 +81,11 @@ export type ProjectMenuActionResult = {
 };
 
 function isProjectId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      value,
-    )
-  );
+  return isUuid(value);
 }
 
 function isProjectShareMode(value: unknown): value is ProjectShareMode {
-  return value === "private" || value === "everyone" || value === "specific";
+  return isShareMode(value);
 }
 
 function getProjectErrorMessage(code: string, message: string) {
@@ -320,14 +317,11 @@ export async function saveProjectSharingSettings(
   const normalizedEmails = [
     ...new Set(emails.map((email) => email.trim().toLowerCase())),
   ];
-  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (
     mode === "specific" &&
     (normalizedEmails.length === 0 ||
       normalizedEmails.length > 50 ||
-      normalizedEmails.some(
-        (email) => email.length > 254 || !emailPattern.test(email),
-      ))
+      normalizedEmails.some((email) => !isShareEmail(email)))
   ) {
     return {
       error:

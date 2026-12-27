@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import AnimatedModal from "../components/AnimatedModal";
 import { useNotifications } from "../components/NotificationProvider";
 import { createNote, type Note } from "./note-actions";
+import NoteEditorForm from "./NoteEditorForm";
 
 export default function CreateNoteButton() {
   const router = useRouter();
@@ -74,68 +75,23 @@ export default function CreateNoteButton() {
       {isOpen && (
         <AnimatedModal closeDisabled={isPending} onClose={finishClose}>
           {(requestClose, isClosing) => (
-            <form
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="create-note-title"
+            <NoteEditorForm
+              variant="create"
+              titleId="create-note-title"
+              heading="New note"
+              description="Add a title and body for your note."
+              title={title}
+              body={body}
+              error={error}
+              pending={isPending}
+              closing={isClosing}
+              submitLabel="Create"
+              pendingLabel="Creating..."
+              onTitleChange={setTitle}
+              onBodyChange={setBody}
+              onCancel={requestClose}
               onSubmit={(event) => void handleCreate(event, requestClose)}
-              className="modal-dialog w-full max-w-72 rounded-2xl border border-black/10 bg-white p-2 text-xs font-medium text-black shadow-xl"
-            >
-              <h2
-                id="create-note-title"
-                className="my-2 px-2 text-xs font-semibold leading-tight"
-              >
-                New note
-              </h2>
-              <p className="my-2 px-2 text-xs font-semibold leading-tight text-black/50">
-                Add a title and body for your note.
-              </p>
-              <input
-                autoFocus
-                type="text"
-                aria-label="Note title"
-                placeholder="Note title"
-                value={title}
-                maxLength={120}
-                required
-                disabled={isPending || isClosing}
-                onChange={(event) => setTitle(event.target.value)}
-                className="mt-1 h-7 w-full rounded-md bg-black/10 px-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-black/15"
-              />
-              <textarea
-                aria-label="Note body"
-                placeholder="Note body"
-                value={body}
-                disabled={isPending || isClosing}
-                onChange={(event) => setBody(event.target.value)}
-                className="mt-2 font-semibold min-h-24 w-full resize-y rounded-md bg-black/10 p-2 text-xs leading-5 outline-none focus:ring-2 focus:ring-black/15"
-              />
-              {error && (
-                <p
-                  role="alert"
-                  className="px-2 pt-2 text-[10px] leading-4 text-red-600"
-                >
-                  {error}
-                </p>
-              )}
-              <div className="mt-2 flex  w-full justify-between gap-1 pt-2">
-                <button
-                  type="button"
-                  onClick={requestClose}
-                  disabled={isPending || isClosing}
-                  className="h-7 w-full font-semibold rounded bg-black/10 px-2 text-xs font-medium text-black/60 hover:bg-black/20 hover:text-black"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={!title.trim() || isPending || isClosing}
-                  className="h-7 w-full rounded font-semibold bg-black px-3 text-xs font-medium text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isPending ? "Creating..." : "Create"}
-                </button>
-              </div>
-            </form>
+            />
           )}
         </AnimatedModal>
       )}

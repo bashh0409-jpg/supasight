@@ -52,13 +52,15 @@ export default function Home() {
           />
 
           <FitText
-            className="font-semibold mx-auto w-full"
+            className="font-semibold -z-1 mx-auto w-full"
           >
             IMAGERY
           </FitText>
         </div>
-      </div>
 
+
+      </div>
+        <div className="text-black">Gello</div>
   <Footer />
     </div>
   );

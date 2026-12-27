@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test lib/google-fonts.test.mjs app/canvas/masonry.test.mjs lib/ai/validation.test.mjs lib/ai/sse.test.mjs",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test lib/google-fonts.test.mjs app/canvas/masonry.test.mjs app/components/sidebar/styles/controls/color.test.mjs lib/ai/validation.test.mjs lib/ai/sse.test.mjs lib/ai/agent-request.test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-transform-types --test lib/media/ssrf.test.mjs lib/media/safe-fetch.test.mjs",
     "lint": "eslint"
   },
   "dependencies": {

@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useState, type FormEvent } from "react";
 import {
   Archive,
   Copy,
@@ -18,22 +12,19 @@ import {
   SquarePen,
 } from "lucide-react";
 import {
-  importLegacyNotes,
-  listNotes,
   performNoteMenuAction,
   updateNote,
   type Note,
   type NoteMenuAction,
 } from "./note-actions";
-import {
-  completeLegacyNotesMigration,
-  getPendingLegacyNotes,
-  type Note as LegacyNote,
-} from "./notes-store";
 import CreateNoteButton from "./CreateNoteButton";
+import NoteEditorForm from "./NoteEditorForm";
 import AnimatedModal from "../components/AnimatedModal";
+import ActionFlyout from "../components/ActionFlyout";
+import { useFlyoutMenu } from "../components/useFlyoutMenu";
 import { useNotifications } from "../components/NotificationProvider";
 import ShareNoteModal from "./ShareNoteModal";
+import { useNotesList } from "./use-notes-list";
 
 function formatUpdatedAt(value: string) {
   const date = new Date(value);
@@ -42,20 +33,6 @@ function formatUpdatedAt(value: string) {
     month: "short",
     day: "numeric",
   })}`;
-}
-
-function isNote(value: unknown): value is Note {
-  if (!value || typeof value !== "object") return false;
-  const note = value as Record<string, unknown>;
-
-  return (
-    typeof note.id === "string" &&
-    typeof note.title === "string" &&
-    typeof note.content === "string" &&
-    typeof note.isPinned === "boolean" &&
-    typeof note.isArchived === "boolean" &&
-    typeof note.updatedAt === "string"
-  );
 }
 
 function NotesSkeleton({ archived }: { archived: boolean }) {
@@ -103,23 +80,23 @@ export default function NotesContent({
   archivedProjectCount?: number;
 }) {
   const { notify } = useNotifications();
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadedArchive, setLoadedArchive] = useState<boolean | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [legacyNotes, setLegacyNotes] = useState<LegacyNote[] | null>(null);
-  const [migrationError, setMigrationError] = useState<string | null>(null);
-  const [isMigrating, setIsMigrating] = useState(false);
+  const {
+    notes,
+    setNotes,
+    loadError,
+    legacyNotes,
+    setLegacyNotes,
+    migrationError,
+    isMigrating,
+    reloadNotes,
+    handleImportLegacyNotes,
+    isLoading,
+  } = useNotesList(archived);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [menuFailure, setMenuFailure] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<NoteMenuAction | null>(
     null,
   );
-  const [menuPlacement, setMenuPlacement] = useState<"above" | "below">(
-    "below",
-  );
-  const [menuMaxHeight, setMenuMaxHeight] = useState<number | null>(null);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [title, setTitle] = useState("");
@@ -127,146 +104,17 @@ export default function NotesContent({
   const [editorError, setEditorError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [shareNote, setShareNote] = useState<Note | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const flyoutRef = useRef<HTMLDivElement>(null);
-  const migrationCheckedUserIdRef = useRef<string | null>(null);
-  const notesRequestIdRef = useRef(0);
-
-  useEffect(() => {
-    let active = true;
-    const requestId = ++notesRequestIdRef.current;
-
-    void listNotes(archived)
-      .then((result) => {
-        if (!active || requestId !== notesRequestIdRef.current) return;
-        setNotes(result.notes);
-        setUserId(result.userId);
-        setLoadError(result.error);
-        setLoadedArchive(archived);
-        if (archived) {
-          setLegacyNotes(null);
-          setMigrationError(null);
-        } else if (
-          !archived &&
-          result.userId &&
-          migrationCheckedUserIdRef.current !== result.userId
-        ) {
-          migrationCheckedUserIdRef.current = result.userId;
-          const legacy = getPendingLegacyNotes(result.userId);
-          if (legacy.error) {
-            setMigrationError(legacy.error);
-          } else if (legacy.notes.length > 0) {
-            setLegacyNotes(legacy.notes);
-          }
-        }
-      })
-      .catch((error: unknown) => {
-        console.error("Could not load notes:", error);
-        if (active && requestId === notesRequestIdRef.current) {
-          setLoadError("Could not load notes. Please try again.");
-          setLoadedArchive(archived);
-        }
-      })
-      .finally(() => {
-        if (active && requestId === notesRequestIdRef.current) {
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [archived]);
-
-  useEffect(() => {
-    if (archived) return;
-
-    const handleNoteCreated = (event: Event) => {
-      if (!(event instanceof CustomEvent) || !isNote(event.detail)) return;
-      const createdNote = event.detail;
-      notesRequestIdRef.current += 1;
-      setNotes((current) =>
-        [
-          ...current.filter((note) => note.id !== createdNote.id),
-          createdNote,
-        ].sort(
-          (first, second) =>
-            Number(second.isPinned) - Number(first.isPinned) ||
-            new Date(second.updatedAt).getTime() -
-              new Date(first.updatedAt).getTime(),
-        ),
-      );
-      setLoadError(null);
-      setLoadedArchive(false);
-      setLoading(false);
-    };
-
-    window.addEventListener("supasight:note-created", handleNoteCreated);
-    return () =>
-      window.removeEventListener("supasight:note-created", handleNoteCreated);
-  }, [archived]);
-
-  useEffect(() => {
-    if (!menuOpenId) return;
-
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (!menuRef.current?.contains(event.target)) setMenuOpenId(null);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpenId(null);
-    };
-
-    document.addEventListener("pointerdown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [menuOpenId]);
-
-  useLayoutEffect(() => {
-    if (!menuOpenId) return;
-
-    const updatePlacement = () => {
-      const button = menuButtonRef.current;
-      const flyout = flyoutRef.current;
-      if (!button || !flyout) return;
-
-      const buttonRect = button.getBoundingClientRect();
-      const spaceAbove = Math.max(0, buttonRect.top - 8);
-      const spaceBelow = Math.max(0, window.innerHeight - buttonRect.bottom - 8);
-      const openAbove =
-        spaceBelow < flyout.scrollHeight && spaceAbove > spaceBelow;
-
-      setMenuPlacement(openAbove ? "above" : "below");
-      setMenuMaxHeight(openAbove ? spaceAbove : spaceBelow);
-    };
-
-    updatePlacement();
-    window.addEventListener("resize", updatePlacement);
-    window.addEventListener("scroll", updatePlacement, true);
-    return () => {
-      window.removeEventListener("resize", updatePlacement);
-      window.removeEventListener("scroll", updatePlacement, true);
-    };
-  }, [menuOpenId, menuFailure]);
-
-  async function reloadNotes() {
-    const requestId = ++notesRequestIdRef.current;
-    try {
-      const result = await listNotes(archived);
-      if (requestId !== notesRequestIdRef.current) return;
-      setNotes(result.notes);
-      setLoadError(result.error);
-    } catch (error: unknown) {
-      if (requestId !== notesRequestIdRef.current) return;
-      console.error("Could not reload notes:", error);
-      setLoadError("Could not reload notes. Please try again.");
-    }
-  }
-
+  const {
+    menuRef,
+    menuButtonRef,
+    flyoutRef,
+    placement: menuPlacement,
+    maxHeight: menuMaxHeight,
+  } = useFlyoutMenu({
+    open: menuOpenId !== null,
+    onClose: () => setMenuOpenId(null),
+    remeasure: menuFailure,
+  });
   function openNote(note: Note, edit = false) {
     setEditingNote(note);
     setTitle(note.title);
@@ -427,37 +275,6 @@ export default function NotesContent({
     }
   }
 
-  async function handleImportLegacyNotes() {
-    if (!userId || !legacyNotes || isMigrating) return;
-
-    setMigrationError(null);
-    setIsMigrating(true);
-    try {
-      for (let index = 0; index < legacyNotes.length; index += 20) {
-        const result = await importLegacyNotes(legacyNotes.slice(index, index + 20));
-        if (result.error) {
-          setMigrationError(result.error);
-          return;
-        }
-      }
-
-      const cleanupError = completeLegacyNotesMigration(userId);
-      setLegacyNotes(null);
-      setMigrationError(cleanupError);
-      notify(
-        "Notes imported",
-        `${legacyNotes.length} browser-saved note${legacyNotes.length === 1 ? "" : "s"} added to your account.`,
-      );
-      await reloadNotes();
-    } catch (migrationFailure: unknown) {
-      console.error("Could not import browser-saved notes:", migrationFailure);
-      setMigrationError("Could not import saved notes. Please try again.");
-    } finally {
-      setIsMigrating(false);
-    }
-  }
-
-  const isLoading = loading || loadedArchive !== archived;
   if (isLoading) return <NotesSkeleton archived={archived} />;
 
   const isEmptyState =
@@ -601,20 +418,11 @@ export default function NotesContent({
                   <EllipsisVertical size={16} aria-hidden="true" />
                 </button>
                 {menuOpenId === note.id && (
-                  <div
-                    ref={flyoutRef}
-                    role="menu"
-                    aria-label={`Actions for ${note.title}`}
-                    style={
-                      menuMaxHeight === null
-                        ? undefined
-                        : { maxHeight: `${menuMaxHeight}px` }
-                    }
-                    className={`absolute right-0 z-10 flex w-36 flex-col gap-1 overflow-y-auto overscroll-contain rounded-lg border border-black/10 bg-white p-1 text-xs font-medium text-black shadow-lg ${
-                      menuPlacement === "above"
-                        ? "bottom-full mb-1"
-                        : "top-full mt-1"
-                    }`}
+                  <ActionFlyout
+                    flyoutRef={flyoutRef}
+                    ariaLabel={`Actions for ${note.title}`}
+                    placement={menuPlacement}
+                    maxHeight={menuMaxHeight}
                   >
                     <button
                       type="button"
@@ -707,7 +515,7 @@ export default function NotesContent({
                         {menuFailure}
                       </p>
                     )}
-                  </div>
+                  </ActionFlyout>
                 )}
               </div>
             </div>
@@ -719,68 +527,23 @@ export default function NotesContent({
         <AnimatedModal closeDisabled={isSaving} onClose={finishClose}>
           {(requestClose, isClosing) =>
             isEditing ? (
-              <form
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={`edit-note-title-${editingNote.id}`}
+              <NoteEditorForm
+                variant="edit"
+                titleId={`edit-note-title-${editingNote.id}`}
+                heading="Edit note"
+                description="Update the title and body of your note."
+                title={title}
+                body={body}
+                error={editorError}
+                pending={isSaving}
+                closing={isClosing}
+                submitLabel="Save"
+                pendingLabel="Saving..."
+                onTitleChange={setTitle}
+                onBodyChange={setBody}
+                onCancel={cancelEditing}
                 onSubmit={(event) => void handleSave(event, requestClose)}
-                className="modal-dialog max-h-[85vh] w-full max-w-72 overflow-y-auto rounded-2xl border border-black/10 bg-white p-2 text-xs font-medium text-black shadow-xl"
-              >
-                <h2
-                  id={`edit-note-title-${editingNote.id}`}
-                  className="my-2 px-2 text-xs font-semibold leading-tight"
-                >
-                  Edit note
-                </h2>
-                <p className="my-2 px-2 text-xs font-semibold leading-tight text-black/50">
-                  Update the title and body of your note.
-                </p>
-                <input
-                  autoFocus
-                  type="text"
-                  aria-label="Note title"
-                  placeholder="Note title"
-                  value={title}
-                  maxLength={120}
-                  required
-                  disabled={isSaving || isClosing}
-                  onChange={(event) => setTitle(event.target.value)}
-                  className="mt-1 h-7 w-full rounded-md bg-black/10 px-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-black/15 disabled:opacity-50"
-                />
-                <textarea
-                  aria-label="Note body"
-                  placeholder="Note body"
-                  value={body}
-                  disabled={isSaving || isClosing}
-                  onChange={(event) => setBody(event.target.value)}
-                  className="mt-2 min-h-24 max-h-[45vh] w-full resize-y overflow-y-auto rounded-md bg-black/10 p-2 text-xs leading-5 outline-none focus:ring-2 focus:ring-black/15 disabled:opacity-50"
-                />
-                {editorError && (
-                  <p
-                    role="alert"
-                    className="px-2 pt-2 text-[10px] leading-4 text-red-600"
-                  >
-                    {editorError}
-                  </p>
-                )}
-                <div className="mt-2 flex w-full justify-between gap-1 pt-2">
-                  <button
-                    type="button"
-                    onClick={cancelEditing}
-                    disabled={isSaving || isClosing}
-                    className="h-7 w-full rounded bg-black/10 px-2 text-xs font-medium text-black/60 hover:bg-black/20 hover:text-black disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!title.trim() || isSaving || isClosing}
-                    className="h-7 w-full rounded bg-black px-3 text-xs font-medium text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isSaving ? "Saving..." : "Save"}
-                  </button>
-                </div>
-              </form>
+              />
             ) : (
               <section
                 role="dialog"

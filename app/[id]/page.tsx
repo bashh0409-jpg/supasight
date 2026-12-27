@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ChangeEvent as ReactChangeEvent,
   type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
   type FormEvent as ReactFormEvent,
@@ -17,43 +16,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import {
-  Crosshair,
-  LocateFixed,
-  RotateCcw,
-  RotateCcwSquare,
-  RotateCwSquare,
-  Scan,
-  ZoomIn,
-  ZoomOut,
-  Globe,
-  Pause,
-  Play,
-  X,
-  Command,
-} from "lucide-react";
+import { RotateCcwSquare, RotateCwSquare } from "lucide-react";
 import Link from "next/link";
-import NextImage from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { IoMenuOutline } from "react-icons/io5";
-import {
-  SiArtstation,
-  SiAwwwards,
-  SiBehance,
-  SiFigma,
-  SiInstagram,
-  SiPinterest,
-  SiVimeo,
-  SiYoutube,
-} from "react-icons/si";
-import { AiFillDribbbleCircle } from "react-icons/ai";
-import { createPortal } from "react-dom";
 
 import { layoutCanvasItemsMasonry } from "../canvas/masonry";
-import {
-  CanvasRulers,
-  updateCanvasRulerTransform,
-} from "../canvas/rulers";
+import { CanvasRulers } from "../canvas/rulers";
 import {
   areCanvasImagesVisuallySimilar,
   fingerprintCanvasMedia,
@@ -68,15 +36,11 @@ import {
   refuseAppsMessage,
 } from "../../lib/media/platforms";
 import {
-  CANVAS_IMAGE_EXTENSIONS,
   CANVAS_IMAGE_MAX_SIZE,
   CANVAS_VIDEO_MAX_SIZE,
-  isCanvasMediaMimeType,
 } from "../../lib/canvas-media";
-import AnimatedModal from "../components/AnimatedModal";
 import LogoGradient from "../components/LogoGradient";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
-import { getSupabaseConfig } from "../../lib/supabase/config";
 import {
   getProjectRefFromPathname,
   resolveProjectUrlId,
@@ -87,12 +51,22 @@ import Sidebar from "../components/Sidebar";
 import UserAvatar from "../components/UserAvatar";
 import ProjectLastViewed from "../projects/ProjectLastViewed";
 import { useSidebarPreference } from "./useSidebarPreference";
-import type {
-  AgentCanvasChange,
-  AgentCanvasContext,
-  AgentCanvasItemContext,
-  AgentGeneratedImage,
-} from "../../lib/ai/types";
+import { useCanvasAgent } from "./use-canvas-agent";
+import { useCanvasHistory } from "./use-canvas-history";
+import { useCanvasImport } from "./use-canvas-import";
+import {
+  useCanvasPersistence,
+  useLoadCanvasState,
+} from "./use-canvas-persistence";
+import { useCanvasViewport } from "./use-canvas-viewport";
+import CanvasItems from "./CanvasItems";
+import CanvasModals from "./CanvasModals";
+import CanvasContextMenuPanel from "./CanvasContextMenu";
+import CanvasImportQueue from "./CanvasImportQueue";
+import CanvasSettingsSidebar from "./CanvasSettingsSidebar";
+import CanvasStatusBanner from "./CanvasStatusBanner";
+import CanvasToolbar from "./CanvasToolbar";
+import CanvasZoomPanel from "./CanvasZoomPanel";
 import type {
   LayoutSettings,
   LayoutSettingsUpdate,
@@ -100,8 +74,6 @@ import type {
 
 import {
   iconClass,
-  tools,
-  shapes,
   type CanvasShapeKind,
   type CanvasShape,
   type CanvasImage,
@@ -111,7 +83,6 @@ import {
   type CanvasAgentPreview,
   type CanvasImageRow,
   type CanvasState,
-  type CanvasStateRow,
   getCanvasItemKeys,
   getCanvasFrameBounds,
   getCanvasResizeBounds,
@@ -119,7 +90,6 @@ import {
   CANVAS_IMAGE_COLUMNS,
   toCanvasImage,
   toCanvasImageRow,
-  getCanvasImageLastModified,
   normalizeCanvasSearchText,
   type CanvasDrag,
   type CanvasAlignmentBounds,
@@ -132,8 +102,8 @@ import {
   getCanvasFrameParentMap,
   getCanvasDescendantItemKeys,
   reparentCanvasItems,
-  type CanvasImportJobInput,
-  type CanvasImportJob,
+} from "./canvas-model";
+import {
   type CanvasContextMenu,
   isProjectId,
   isSupportedCanvasImageType,
@@ -145,7 +115,6 @@ import {
   readCanvasClipboardUrl,
   parseCanvasHttpsUrl,
   getSafeCanvasLinkUrl,
-  getCanvasSiteBrandIcon,
   getCanvasDuplicateWarning,
   downloadCanvasImage,
   resolveCanvasMedia,
@@ -154,35 +123,27 @@ import {
   DEFAULT_CANVAS_FOLDER_NAME,
   CANVAS_LAYER_NAME_MAX_LENGTH,
   normalizeCanvasFolderName,
-  normalizeCanvasItemNames,
   isRecord,
   getCanvasMediaUploads,
   settleWithConcurrency,
   uploadCanvasMediaToR2,
   getCanvasMediaReadUrls,
-  downloadCanvasMediaFromR2,
+  ensureCanvasImageSourceFile,
   type StoredCanvasMedia,
   removeCanvasMediaObjects,
-  CANVAS_STATE_CONFLICT_CODE,
-  sendCanvasStateSave,
-  sweepOrphanedCanvasMedia,
   getCanvasErrorDetails,
   getMissingCanvasImageColumns,
   getCanvasImageErrorMessage,
-  formatCanvasImageDate,
-  getCanvasStateErrorMessage,
-  panelClass,
   CANVAS_RESIZE_HANDLES,
   CANVAS_GRID_SIZE,
   CANVAS_ALIGNMENT_THRESHOLD,
   MIN_CANVAS_ZOOM,
-  MAX_CANVAS_ZOOM,
-  CANVAS_ZOOM_STEP,
-  MAX_CANVAS_HISTORY,
   CANVAS_IMAGE_BUCKET,
   CANVAS_IMAGE_URL_TTL,
   CANVAS_IMAGE_SOURCES_MIGRATION,
   CANVAS_IMAGE_LAYOUT_MIGRATION,
+} from "./canvas-media";
+import {
   getCanvasVideoAutoplaySnapshot,
   subscribeToCanvasVideoAutoplay,
   saveCanvasVideoAutoplayPreference,
@@ -192,11 +153,8 @@ import {
   getCanvasRulerLabelsVisibleSnapshot,
   subscribeToCanvasRulerLabelsVisible,
   saveCanvasRulerLabelsVisiblePreference,
-  buttonClass,
-  buttonClass2,
-  buttonControls,
-  commands,
-} from "./canvas-helpers";
+} from "./canvas-preferences";
+import { buttonControls } from "./canvas-ui";
 
 function CanvasPage({ projectId }: { projectId: string | null }) {
   const router = useRouter();
@@ -245,17 +203,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [isLinkImportOpen, setIsLinkImportOpen] = useState(false);
   const [linkImportUrl, setLinkImportUrl] = useState("");
   const [linkImportError, setLinkImportError] = useState<string | null>(null);
-  const [isImportingLink, setIsImportingLink] = useState(false);
-  const [canvasImportJobs, setCanvasImportJobs] = useState<CanvasImportJob[]>(
-    [],
-  );
-  const [activeCanvasImport, setActiveCanvasImport] =
-    useState<CanvasImportJob | null>(null);
-  const [isImportQueueOpen, setIsImportQueueOpen] = useState(false);
-  const canvasImportQueueRef = useRef<CanvasImportJob[]>([]);
-  const canvasImportWorkerRef = useRef(false);
-  const canvasImportJobIdRef = useRef(0);
-  const canvasImportUnmountedRef = useRef(false);
   const [isEditingImageName, setIsEditingImageName] = useState(false);
   const [imageNameDraft, setImageNameDraft] = useState("");
   const [isSavingImageName, setIsSavingImageName] = useState(false);
@@ -391,9 +338,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
     return [...colors.values()];
   }, [canvasShapes]);
-  const importQueueCount =
-    canvasImportJobs.filter((job) => job.status === "queued").length +
-    Number(Boolean(activeCanvasImport));
   const canvasSearchResults = useMemo(() => {
     const terms = normalizeCanvasSearchText(searchQuery)
       .trim()
@@ -406,7 +350,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       return terms.every((term) => searchableText.includes(term));
     });
   }, [canvasLayerItems, searchQuery]);
-  const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [isCheckingCanvasDuplicates, setIsCheckingCanvasDuplicates] =
     useState(false);
   const [canvasDuplicateWarning, setCanvasDuplicateWarning] = useState<
@@ -419,11 +362,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [canvasEditableProjectId, setCanvasEditableProjectId] = useState<
     string | null
   >(null);
-  const canRenameCanvasItems =
-    isProjectId(projectId) &&
-    canvasEditableProjectId === projectId &&
-    !isUploadingImages &&
-    !isImportingLink;
   const canvasVideoAutoplay = useSyncExternalStore(
     subscribeToCanvasVideoAutoplay,
     getCanvasVideoAutoplaySnapshot,
@@ -467,9 +405,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const canvasWorldRef = useRef<HTMLDivElement>(null);
-  const canvasTransformTransitionTimeoutRef = useRef<number | null>(null);
-  const canvasPanRef = useRef({ x: 0, y: 0 });
-  const canvasZoomRef = useRef(1);
   const canvasShapeIdRef = useRef(0);
   const canvasStateRef = useRef<CanvasState>({
     shapes: [],
@@ -528,7 +463,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   const [canvasGridVisible, setCanvasGridVisible] = useState(false);
   const [canvasGridOpacity, setCanvasGridOpacity] = useState(50);
   const [snapToGrid, setSnapToGrid] = useState(false);
-  const [canvasZoom, setCanvasZoom] = useState(1);
   const [hasOtherCanvasTabOpen, setHasOtherCanvasTabOpen] = useState(false);
   const [isCanvasTabWarningDismissed, setIsCanvasTabWarningDismissed] =
     useState(false);
@@ -552,191 +486,81 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     height: number;
   } | null>(null);
 
-  function getCanvasSnapshot(): CanvasSnapshot {
-    return {
-      shapes: canvasStateRef.current.shapes.map((shape) => ({ ...shape })),
-      images: canvasImagesRef.current.map((image) => ({ ...image })),
-      itemOrder: [...canvasItemOrderRef.current],
-    };
-  }
+  const { flushCanvasStateSave, scheduleCanvasStateSave } = useCanvasPersistence({
+    projectId,
+    canvasStateRef,
+    canvasStateLoadedRef,
+    canvasCanSaveRef,
+    canvasStateProjectRef,
+    canvasStateRevisionRef,
+    canvasStateChangeRef,
+    canvasStateSavedChangeRef,
+    canvasStateSavingRef,
+    canvasStateRetryDelayRef,
+    canvasAccessTokenRef,
+    canvasStateSaveTimerRef,
+    canvasStateSaveQueueRef,
+    agentCanvasPreviewRef,
+    agentCanvasCheckpointsRef,
+    undoHistoryRef,
+    redoHistoryRef,
+    setCanvasEditableProjectId,
+    setCanvasReloadKey,
+    setCanUndoCanvasAction,
+    setCanRedoCanvasAction,
+    setCanvasError,
+  });
 
-  function applyCanvasSnapshotToMemory(snapshot: CanvasSnapshot) {
-    canvasStateRef.current = {
-      ...canvasStateRef.current,
-      shapes: snapshot.shapes,
-      itemOrder: snapshot.itemOrder,
-    };
-    setCanvasShapes(snapshot.shapes);
-    canvasImagesRef.current = snapshot.images;
-    setCanvasImagesState(snapshot.images);
-    canvasItemOrderRef.current = snapshot.itemOrder;
-    setCanvasItemOrderState(snapshot.itemOrder);
-    setImageDetails((current) =>
-      current
-        ? (snapshot.images.find((image) => image.id === current.id) ?? null)
-        : null,
-    );
-    setSelectedCanvasItem((selected) => {
-      if (!selected) return selected;
-      const [kind, id] = selected.split(":");
-      const exists =
-        kind === "shape"
-          ? snapshot.shapes.some((shape) => String(shape.id) === id)
-          : kind === "image" && snapshot.images.some((image) => image.id === id);
-      return exists ? selected : null;
-    });
-  }
-
-  function updateCanvasHistoryAvailability() {
-    setCanUndoCanvasAction(undoHistoryRef.current.length > 0);
-    setCanRedoCanvasAction(redoHistoryRef.current.length > 0);
-  }
-
-  function recordCanvasHistory(before: CanvasSnapshot, after: CanvasSnapshot) {
-    if (applyingCanvasHistoryRef.current) return;
-
-    undoHistoryRef.current.push({ before, after });
-    if (undoHistoryRef.current.length > MAX_CANVAS_HISTORY) {
-      undoHistoryRef.current.shift();
-    }
-    redoHistoryRef.current = [];
-    updateCanvasHistoryAvailability();
-  }
-
-  function restoreImageInCanvasSnapshot(
-    snapshot: CanvasSnapshot,
-    image: CanvasImage,
-    imageIndex: number,
-  ) {
-    if (snapshot.images.some((canvasImage) => canvasImage.id === image.id)) {
-      return snapshot;
-    }
-
-    const images = [...snapshot.images];
-    images.splice(Math.max(0, Math.min(imageIndex, images.length)), 0, image);
-    return { ...snapshot, images };
-  }
-
-  // Saves pending canvas changes now. keepalive lets the request finish after
-  // the tab closes. Failed saves retry with backoff; a save from a stale tab
-  // reloads the latest canvas instead of overwriting it.
-  const flushCanvasStateSave = useCallback(
-    (keepalive = false, allowAgentPreview = false) => {
-      const canvasProjectId = projectId;
-
-      function flush(useKeepalive: boolean) {
-        if (canvasStateSaveTimerRef.current) {
-          clearTimeout(canvasStateSaveTimerRef.current);
-          canvasStateSaveTimerRef.current = null;
-        }
-        if (agentCanvasPreviewRef.current && !allowAgentPreview) return;
-        if (canvasStateSavedChangeRef.current >= canvasStateChangeRef.current) {
-          return;
-        }
-
-        canvasStateSaveQueueRef.current = canvasStateSaveQueueRef.current.then(
-          async () => {
-            const change = canvasStateChangeRef.current;
-            if (
-              !isProjectId(canvasProjectId) ||
-              !canvasCanSaveRef.current ||
-              canvasStateProjectRef.current !== canvasProjectId ||
-              (agentCanvasPreviewRef.current && !allowAgentPreview) ||
-              canvasStateSavedChangeRef.current >= change
-            ) {
-              return;
-            }
-
-            const state = canvasStateRef.current;
-            canvasStateSavingRef.current = true;
-            try {
-              canvasStateRevisionRef.current = await sendCanvasStateSave(
-                {
-                  target_project_id: canvasProjectId,
-                  expected_revision: canvasStateRevisionRef.current,
-                  next_shapes: state.shapes,
-                  next_item_order: state.itemOrder,
-                  next_folder_name: state.folderName,
-                  next_item_names: state.itemNames,
-                  next_pan_x: state.panX,
-                  next_pan_y: state.panY,
-                  next_zoom: state.zoom,
-                  next_grid_visible: state.gridVisible,
-                  next_grid_opacity: state.gridOpacity,
-                  next_snap_to_grid: state.snapToGrid,
-                },
-                useKeepalive ? canvasAccessTokenRef.current : null,
-              );
-              canvasStateSavedChangeRef.current = change;
-              canvasStateRetryDelayRef.current = 0;
-            } catch (error) {
-              console.error("Could not save project canvas state:", error);
-              const { code } = getCanvasErrorDetails(error);
-              if (code === CANVAS_STATE_CONFLICT_CODE) {
-                canvasCanSaveRef.current = false;
-                setCanvasEditableProjectId(null);
-                canvasStateSavedChangeRef.current = canvasStateChangeRef.current;
-                undoHistoryRef.current = [];
-                redoHistoryRef.current = [];
-                agentCanvasCheckpointsRef.current.clear();
-                setCanUndoCanvasAction(false);
-                setCanRedoCanvasAction(false);
-                setCanvasError(
-                  "This canvas was changed in another tab or window. Showing the latest version; your last change was not saved.",
-                );
-                setCanvasReloadKey((key) => key + 1);
-                return;
-              }
-              if (code === "42501") {
-                canvasCanSaveRef.current = false;
-                setCanvasEditableProjectId(null);
-                setCanvasError(getCanvasStateErrorMessage(error));
-                return;
-              }
-
-              const delay = Math.min(
-                30_000,
-                Math.max(2_000, canvasStateRetryDelayRef.current * 2),
-              );
-              canvasStateRetryDelayRef.current = delay;
-              setCanvasError(
-                `${getCanvasStateErrorMessage(error)} Retrying in ${Math.round(delay / 1000)}s.`,
-              );
-              if (!canvasStateSaveTimerRef.current) {
-                canvasStateSaveTimerRef.current = setTimeout(
-                  () => flush(false),
-                  delay,
-                );
-              }
-            } finally {
-              canvasStateSavingRef.current = false;
-            }
-          },
-        );
-      }
-
-      flush(keepalive);
-    },
-    [projectId],
-  );
-
-  const scheduleCanvasStateSave = useCallback(() => {
-    if (
-      !isProjectId(projectId) ||
-      !canvasStateLoadedRef.current ||
-      !canvasCanSaveRef.current
-    ) {
-      return;
-    }
-    canvasStateChangeRef.current += 1;
-    if (canvasStateSaveTimerRef.current) {
-      clearTimeout(canvasStateSaveTimerRef.current);
-    }
-    canvasStateSaveTimerRef.current = setTimeout(
-      () => flushCanvasStateSave(),
-      400,
-    );
-  }, [projectId, flushCanvasStateSave]);
+  const {
+    canvasPanRef,
+    canvasZoomRef,
+    canvasZoom,
+    setCanvasPan,
+    updateCanvasZoom,
+    changeCanvasZoom,
+    centerCanvasContent,
+    fitCanvasContent,
+    snapCanvasPosition,
+    getCanvasPosition,
+    getCanvasCenterPosition,
+  } = useCanvasViewport({
+    projectId,
+    canvasRef,
+    canvasWorldRef,
+    canvasStateRef,
+    scheduleCanvasStateSave,
+    snapToGrid,
+  });
+  const {
+    canvasImportJobs,
+    activeCanvasImport,
+    isImportQueueOpen,
+    setIsImportQueueOpen,
+    importQueueCount,
+    isUploadingImages,
+    isImportingLink,
+    enqueueCanvasFiles,
+    enqueueCanvasUrlImport,
+    removeCanvasImport,
+    retryCanvasImport,
+    handleImageInputChange,
+  } = useCanvasImport({
+    projectId,
+    canvasImagesLoadedRef,
+    isSavingCanvasImagePosition,
+    isSavingImageName,
+    applyingCanvasHistoryRef,
+    getCanvasCenterPosition,
+    processCanvasFileUpload,
+    processCanvasImageFromUrl,
+    setCanvasError,
+    setCanvasDuplicateWarning,
+  });
+  const canRenameCanvasItems =
+    isProjectId(projectId) &&
+    canvasEditableProjectId === projectId &&
+    !isUploadingImages &&
+    !isImportingLink;
 
   const renameCanvasFolder = useCallback(
     (name: string) => {
@@ -780,42 +604,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     },
     [canvasLayerItems, scheduleCanvasStateSave],
   );
-
-  useEffect(() => {
-    const { data } = createBrowserSupabaseClient().auth.onAuthStateChange(
-      (_event, session) => {
-        canvasAccessTokenRef.current = session?.access_token ?? null;
-      },
-    );
-    return () => data.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    const flushWhenHidden = () => {
-      if (document.visibilityState === "hidden") flushCanvasStateSave(true);
-    };
-    const flushOnPageHide = () => flushCanvasStateSave(true);
-    const warnAboutUnsavedCanvas = (event: BeforeUnloadEvent) => {
-      if (
-        canvasStateSavedChangeRef.current >= canvasStateChangeRef.current &&
-        !canvasStateSavingRef.current
-      ) {
-        return;
-      }
-      flushCanvasStateSave(true);
-      event.preventDefault();
-    };
-
-    document.addEventListener("visibilitychange", flushWhenHidden);
-    window.addEventListener("pagehide", flushOnPageHide);
-    window.addEventListener("beforeunload", warnAboutUnsavedCanvas);
-    return () => {
-      document.removeEventListener("visibilitychange", flushWhenHidden);
-      window.removeEventListener("pagehide", flushOnPageHide);
-      window.removeEventListener("beforeunload", warnAboutUnsavedCanvas);
-      flushCanvasStateSave();
-    };
-  }, [flushCanvasStateSave]);
 
   const updateCanvasItemOrder = useCallback(
     (itemOrder: string[]) => {
@@ -897,7 +685,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [canvasImages, selectedCanvasItem, setCanvasImages]);
+  }, [canvasImages, canvasZoomRef, selectedCanvasItem, setCanvasImages]);
 
   function updateCanvasShapes(
     update: (shapes: CanvasShape[]) => CanvasShape[],
@@ -908,6 +696,82 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     syncCanvasItemOrder(shapes, canvasImagesRef.current);
     scheduleCanvasStateSave();
   }
+
+  const {
+    getCanvasSnapshot,
+    applyCanvasSnapshotToMemory,
+    updateCanvasHistoryAvailability,
+    recordCanvasHistory,
+    restoreImageInCanvasSnapshot,
+    restoreCanvasSnapshot,
+    undoCanvasAction,
+    redoCanvasAction,
+  } = useCanvasHistory({
+    projectId,
+    canvasStateRef,
+    canvasImagesRef,
+    canvasItemOrderRef,
+    undoHistoryRef,
+    redoHistoryRef,
+    applyingCanvasHistoryRef,
+    deletingCanvasImageIdsRef,
+    isUploadingImages,
+    isImportingLink,
+    isSavingImageName,
+    isSavingCanvasImagePosition,
+    pendingCanvasImageDeletes,
+    setCanvasShapes,
+    setCanvasImagesState,
+    setCanvasItemOrderState,
+    setImageDetails,
+    setSelectedCanvasItem,
+    setCanUndoCanvasAction,
+    setCanRedoCanvasAction,
+    setIsApplyingCanvasHistory,
+    setCanvasError,
+    updateCanvasShapes,
+    setCanvasImages,
+    updateCanvasItemOrder,
+    removeIncompleteCanvasMedia,
+  });
+  const {
+    getCanvasAgentContext,
+    previewCanvasAgentChanges,
+    keepCanvasAgentChanges,
+    discardCanvasAgentChanges,
+    restoreCanvasAgentCheckpoint,
+  } = useCanvasAgent({
+    projectId,
+    selectedCanvasItem,
+    canvasItemNames,
+    canvasEditableProjectId,
+    canvasWorldRef,
+    canvasZoomRef,
+    canvasItemOrderRef,
+    canvasImagesRef,
+    deletingCanvasImageIdsRef,
+    applyingCanvasHistoryRef,
+    canvasStateChangeRef,
+    canvasStateSavedChangeRef,
+    canvasStateSaveQueueRef,
+    agentCanvasPreviewRef,
+    agentCanvasCheckpointsRef,
+    isUploadingImages,
+    isImportingLink,
+    isSavingImageName,
+    isSavingCanvasImagePosition,
+    pendingCanvasImageDeletes,
+    getCanvasSnapshot,
+    applyCanvasSnapshotToMemory,
+    recordCanvasHistory,
+    restoreCanvasSnapshot,
+    snapCanvasPosition,
+    scheduleCanvasStateSave,
+    flushCanvasStateSave,
+    removeIncompleteCanvasMedia,
+    setIsApplyingCanvasHistory,
+    setCanvasError,
+  });
 
   const initializeLoadedFrameMembership = useCallback(() => {
     if (!canvasStateLoadedRef.current || !canvasImagesLoadedRef.current) return;
@@ -1008,111 +872,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     );
   }
 
-  const setCanvasTransformAnimation = useCallback((animate: boolean) => {
-    const canvas = canvasRef.current;
-    const canvasWorld = canvasWorldRef.current;
-    const previousTimeout = canvasTransformTransitionTimeoutRef.current;
-    if (previousTimeout !== null) {
-      window.clearTimeout(previousTimeout);
-      canvasTransformTransitionTimeoutRef.current = null;
-      if (canvasWorld) canvasWorld.style.transition = "";
-      if (canvas) canvas.style.transition = "";
-    }
-
-    if (
-      !animate ||
-      !canvasWorld ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return;
-    }
-
-    const transition = "320ms cubic-bezier(0.2, 0, 0, 1)";
-    canvasWorld.style.transition = `transform ${transition}`;
-    if (canvas) {
-      canvas.style.transition = `background-position ${transition}, background-size ${transition}`;
-    }
-    canvasTransformTransitionTimeoutRef.current = window.setTimeout(() => {
-      if (canvasWorldRef.current === canvasWorld) {
-        canvasWorld.style.transition = "";
-      }
-      if (canvas && canvasRef.current === canvas) {
-        canvas.style.transition = "";
-      }
-      canvasTransformTransitionTimeoutRef.current = null;
-    }, 360);
-  }, []);
-
-  const setCanvasPan = useCallback(
-    (x: number, y: number, animate = false) => {
-      setCanvasTransformAnimation(animate);
-      canvasPanRef.current = { x, y };
-      updateCanvasRulerTransform(x, y, canvasZoomRef.current, animate);
-      canvasStateRef.current = {
-        ...canvasStateRef.current,
-        panX: x,
-        panY: y,
-      };
-      if (canvasWorldRef.current) {
-        canvasWorldRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${canvasZoomRef.current})`;
-      }
-      if (canvasRef.current) {
-        canvasRef.current.style.backgroundPosition = `${x}px ${y}px`;
-      }
-      scheduleCanvasStateSave();
-    },
-    [scheduleCanvasStateSave, setCanvasTransformAnimation],
-  );
-
-  const updateCanvasZoom = useCallback(
-    (nextZoom: number, animate = false) => {
-      setCanvasTransformAnimation(animate);
-      const zoom = Math.min(
-        MAX_CANVAS_ZOOM,
-        Math.max(MIN_CANVAS_ZOOM, nextZoom),
-      );
-      canvasZoomRef.current = zoom;
-      updateCanvasRulerTransform(
-        canvasPanRef.current.x,
-        canvasPanRef.current.y,
-        zoom,
-        animate,
-      );
-      canvasStateRef.current = { ...canvasStateRef.current, zoom };
-      setCanvasZoom(zoom);
-      scheduleCanvasStateSave();
-    },
-    [scheduleCanvasStateSave, setCanvasTransformAnimation],
-  );
-
-  const setCanvasView = useCallback(
-    (panX: number, panY: number, nextZoom: number, animate = false) => {
-      setCanvasTransformAnimation(animate);
-      const zoom = Math.min(
-        MAX_CANVAS_ZOOM,
-        Math.max(MIN_CANVAS_ZOOM, nextZoom),
-      );
-      canvasPanRef.current = { x: panX, y: panY };
-      canvasZoomRef.current = zoom;
-      updateCanvasRulerTransform(panX, panY, zoom, animate);
-      canvasStateRef.current = {
-        ...canvasStateRef.current,
-        panX,
-        panY,
-        zoom,
-      };
-      setCanvasZoom(zoom);
-      if (canvasWorldRef.current) {
-        canvasWorldRef.current.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`;
-      }
-      if (canvasRef.current) {
-        canvasRef.current.style.backgroundPosition = `${panX}px ${panY}px`;
-      }
-      scheduleCanvasStateSave();
-    },
-    [scheduleCanvasStateSave, setCanvasTransformAnimation],
-  );
-
   const focusCanvasSearchResult = useCallback(
     (resultKey: string) => {
       const result = canvasLayerItems.find(({ key }) => key === resultKey);
@@ -1146,7 +905,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       );
       setMenuOpen(false);
     },
-    [canvasLayerItems, setCanvasPan],
+    [canvasLayerItems, canvasPanRef, setCanvasPan],
   );
 
   function updateCanvasGridVisible(gridVisible: boolean) {
@@ -1174,96 +933,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   function updateCanvasRulerLabelsVisible(visible: boolean) {
     saveCanvasRulerLabelsVisiblePreference(projectId, visible);
   }
-
-  const changeCanvasZoom = useCallback(
-    (direction: -1 | 1) => {
-      updateCanvasZoom(
-        Math.round(
-          (canvasZoomRef.current + direction * CANVAS_ZOOM_STEP) * 100,
-        ) / 100,
-      );
-    },
-    [updateCanvasZoom],
-  );
-
-  const getCanvasContentBounds = useCallback(() => {
-    const canvasWorld = canvasWorldRef.current;
-    if (!canvasWorld) return null;
-
-    const itemElements = canvasWorld.querySelectorAll<HTMLElement>(
-      "[data-canvas-shape-id], [data-canvas-image-id]",
-    );
-    const itemBounds = Array.from(itemElements, (element) =>
-      element.getBoundingClientRect(),
-    ).filter((bounds) => bounds.width > 0 && bounds.height > 0);
-    if (itemBounds.length === 0) return null;
-
-    const left = Math.min(...itemBounds.map((bounds) => bounds.left));
-    const top = Math.min(...itemBounds.map((bounds) => bounds.top));
-    const right = Math.max(...itemBounds.map((bounds) => bounds.right));
-    const bottom = Math.max(...itemBounds.map((bounds) => bounds.bottom));
-    return {
-      left,
-      top,
-      right,
-      bottom,
-      width: right - left,
-      height: bottom - top,
-    };
-  }, []);
-
-  const centerCanvasContent = useCallback(() => {
-    const canvas = canvasRef.current;
-    const bounds = getCanvasContentBounds();
-    if (!canvas || !bounds) return;
-
-    const canvasBounds = canvas.getBoundingClientRect();
-    const canvasCenterX = canvasBounds.left + canvasBounds.width / 2;
-    const canvasCenterY = canvasBounds.top + canvasBounds.height / 2;
-    const contentCenterX = (bounds.left + bounds.right) / 2;
-    const contentCenterY = (bounds.top + bounds.bottom) / 2;
-
-    setCanvasPan(
-      canvasPanRef.current.x + canvasCenterX - contentCenterX,
-      canvasPanRef.current.y + canvasCenterY - contentCenterY,
-      true,
-    );
-  }, [getCanvasContentBounds, setCanvasPan]);
-
-  const fitCanvasContent = useCallback(() => {
-    const canvas = canvasRef.current;
-    const bounds = getCanvasContentBounds();
-    if (!canvas || !bounds || bounds.width <= 0 || bounds.height <= 0) return;
-
-    const canvasBounds = canvas.getBoundingClientRect();
-    const padding = 64;
-    const availableWidth = Math.max(1, canvasBounds.width - padding * 2);
-    const availableHeight = Math.max(1, canvasBounds.height - padding * 2);
-    const currentZoom = canvasZoomRef.current;
-    const zoomFactor = Math.min(
-      availableWidth / bounds.width,
-      availableHeight / bounds.height,
-    );
-    const nextZoom = Math.min(
-      MAX_CANVAS_ZOOM,
-      Math.max(MIN_CANVAS_ZOOM, currentZoom * zoomFactor),
-    );
-    const canvasCenterX = canvasBounds.left + canvasBounds.width / 2;
-    const canvasCenterY = canvasBounds.top + canvasBounds.height / 2;
-    const contentCenterX = (bounds.left + bounds.right) / 2;
-    const contentCenterY = (bounds.top + bounds.bottom) / 2;
-    const contentWorldCenterX =
-      (contentCenterX - canvasCenterX - canvasPanRef.current.x) / currentZoom;
-    const contentWorldCenterY =
-      (contentCenterY - canvasCenterY - canvasPanRef.current.y) / currentZoom;
-
-    setCanvasView(
-      -contentWorldCenterX * nextZoom,
-      -contentWorldCenterY * nextZoom,
-      nextZoom,
-      true,
-    );
-  }, [getCanvasContentBounds, setCanvasView]);
 
   useEffect(() => {
     const handleZoomShortcuts = (event: KeyboardEvent) => {
@@ -1339,34 +1008,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     showCanvasTabWarning,
     updateCanvasZoom,
   ]);
-
-  function snapCanvasPosition(x: number, y: number) {
-    const bounds = canvasRef.current?.getBoundingClientRect();
-    if (!snapToGrid || !bounds) return { x, y };
-
-    const gridOffsetX = bounds.width / (2 * canvasZoom);
-    const gridOffsetY = bounds.height / (2 * canvasZoom);
-    return {
-      x:
-        Math.round((x + gridOffsetX) / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE -
-        gridOffsetX,
-      y:
-        Math.round((y + gridOffsetY) / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE -
-        gridOffsetY,
-    };
-  }
-
-  function getCanvasPosition(clientX: number, clientY: number) {
-    const bounds = canvasRef.current?.getBoundingClientRect();
-    if (!bounds) return null;
-
-    return snapCanvasPosition(
-      (clientX - bounds.left - bounds.width / 2 - canvasPanRef.current.x) /
-        canvasZoom,
-      (clientY - bounds.top - bounds.height / 2 - canvasPanRef.current.y) /
-        canvasZoom,
-    );
-  }
 
   function toggleCanvasVideoAutoplay() {
     const nextAutoplay = !canvasVideoAutoplay;
@@ -1445,15 +1086,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       }
       return next;
     });
-  }
-
-  function getCanvasCenterPosition() {
-    if (!canvasRef.current) return null;
-
-    return snapCanvasPosition(
-      -canvasPanRef.current.x / canvasZoomRef.current,
-      -canvasPanRef.current.y / canvasZoomRef.current,
-    );
   }
 
   function updateSelectedCanvasLayout(update: LayoutSettingsUpdate) {
@@ -2956,255 +2588,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
   }
 
-  async function restoreCanvasSnapshot(
-    snapshot: CanvasSnapshot,
-    transientImageIds: ReadonlySet<string> = new Set(),
-  ) {
-    const currentImages = canvasImagesRef.current;
-    const targetImages = snapshot.images;
-    const imagesChanged =
-      currentImages.length !== targetImages.length ||
-      currentImages.some((image) => {
-        const target = targetImages.find(
-          (targetImage) => targetImage.id === image.id,
-        );
-        return (
-          !target ||
-          target.fileName !== image.fileName ||
-          target.x !== image.x ||
-          target.y !== image.y ||
-          target.width !== image.width ||
-          target.height !== image.height ||
-          target.aspectLocked !== image.aspectLocked
-        );
-      });
-
-    if (imagesChanged && !isProjectId(projectId)) {
-      throw new Error("Open a saved project before changing image history.");
-    }
-
-    const currentById = new Map(currentImages.map((image) => [image.id, image]));
-    const targetIds = new Set(targetImages.map((image) => image.id));
-    const restoredTargets = targetImages.filter(
-      (target) => !currentById.has(target.id),
-    );
-    const updatedTargets = targetImages.filter((target) => {
-      const current = currentById.get(target.id);
-      return (
-        current &&
-        (target.fileName !== current.fileName ||
-          target.x !== current.x ||
-          target.y !== current.y ||
-          target.width !== current.width ||
-          target.height !== current.height ||
-          target.aspectLocked !== current.aspectLocked)
-      );
-    });
-    const removedImages = currentImages.filter(
-      (image) => !targetIds.has(image.id),
-    );
-    const signedUrls = new Map<string, string>();
-
-    if (imagesChanged && isProjectId(projectId)) {
-      const filesToRestore = restoredTargets.filter(
-        (target) => target.storagePath,
-      );
-      for (const target of filesToRestore) {
-        if (!target.sourceFile || !target.mimeType) {
-          throw new Error(
-            "The image file is unavailable for restoring this change.",
-          );
-        }
-      }
-
-      // Put the files back first, then apply every row change in one
-      // transaction. If that fails, the restored files are deleted again.
-      const uploadedObjects: StoredCanvasMedia[] = [];
-      try {
-        const r2Targets = filesToRestore.filter(
-          (target) => target.storageProvider === "r2",
-        );
-        if (r2Targets.length > 0) {
-          const uploads = await getCanvasMediaUploads(
-            projectId,
-            r2Targets.map((target) => ({
-              file: target.sourceFile as File,
-              storagePath: target.storagePath as string,
-            })),
-          );
-          uploadedObjects.push(
-            ...uploads.map((upload) => ({
-              storagePath: upload.storagePath,
-              storageProvider: "r2" as const,
-            })),
-          );
-          const transfers = await settleWithConcurrency(
-            uploads.map((upload, index) => ({ upload, target: r2Targets[index] })),
-            CANVAS_MEDIA_PARALLEL_TRANSFERS,
-            ({ upload, target }) =>
-              uploadCanvasMediaToR2(target.sourceFile as File, upload.uploadUrl),
-          );
-          const failedTransfer = transfers.find(
-            (result) => result.status === "rejected",
-          );
-          if (failedTransfer?.status === "rejected") throw failedTransfer.reason;
-          for (const upload of uploads) {
-            signedUrls.set(upload.storagePath, upload.signedUrl);
-          }
-        }
-
-        const supabaseTargets = filesToRestore.filter(
-          (target) => target.storageProvider === "supabase",
-        );
-        if (supabaseTargets.length > 0) {
-          const bucket =
-            createBrowserSupabaseClient().storage.from(CANVAS_IMAGE_BUCKET);
-          for (const target of supabaseTargets) {
-            const storagePath = target.storagePath as string;
-            uploadedObjects.push({ storagePath, storageProvider: "supabase" });
-            const { error: uploadError } = await bucket.upload(
-              storagePath,
-              target.sourceFile as File,
-              { contentType: target.mimeType as string, upsert: true },
-            );
-            if (uploadError) throw uploadError;
-          }
-          const { data: signed, error: signedUrlError } =
-            await bucket.createSignedUrls(
-              supabaseTargets.map((target) => target.storagePath as string),
-              CANVAS_IMAGE_URL_TTL,
-            );
-          if (signedUrlError) throw signedUrlError;
-          for (const entry of signed ?? []) {
-            if (entry.path && entry.signedUrl) {
-              signedUrls.set(entry.path, entry.signedUrl);
-            }
-          }
-        }
-
-        const { error } = await createBrowserSupabaseClient().rpc(
-          "apply_canvas_image_changes",
-          {
-            target_project_id: projectId,
-            upsert_images: [...restoredTargets, ...updatedTargets].map(
-              toCanvasImageRow,
-            ),
-            delete_image_ids: removedImages
-              .filter((image) => !transientImageIds.has(image.id))
-              .map((image) => image.id),
-          },
-        );
-        if (error) throw error;
-      } catch (error) {
-        await removeIncompleteCanvasMedia(projectId, uploadedObjects);
-        throw error;
-      }
-
-      const removedFiles = removedImages.flatMap((image) =>
-        image.storagePath
-          ? [
-              {
-                storagePath: image.storagePath,
-                storageProvider: image.storageProvider,
-              },
-            ]
-          : [],
-      );
-      if (removedFiles.length > 0) {
-        try {
-          await removeCanvasMediaObjects(projectId, removedFiles);
-        } catch (storageError) {
-          console.error(
-            "Could not remove inspiration image during history change:",
-            storageError,
-          );
-          setCanvasError(
-            `The canvas change was applied, but a stored image could not be removed. ${getCanvasImageErrorMessage(storageError)}`,
-          );
-        }
-      }
-    }
-
-    const restoredImages = targetImages.map((target) => ({
-      ...target,
-      signedUrl: currentById.get(target.id)?.signedUrl ??
-        (target.storagePath
-          ? (signedUrls.get(target.storagePath) ?? "")
-          : (target.sourceUrl ?? "")),
-      sourceFile: undefined,
-    }));
-
-    updateCanvasShapes(() => snapshot.shapes);
-    setCanvasImages(restoredImages);
-    updateCanvasItemOrder(snapshot.itemOrder);
-    setImageDetails((current) =>
-      current
-        ? (restoredImages.find((image) => image.id === current.id) ?? null)
-        : null,
-    );
-    setSelectedCanvasItem((selected) => {
-      if (!selected) return selected;
-      const [kind, id] = selected.split(":");
-      const exists =
-        kind === "shape"
-          ? snapshot.shapes.some((shape) => String(shape.id) === id)
-          : kind === "image" && restoredImages.some((image) => image.id === id);
-      return exists ? selected : null;
-    });
-  }
-
-  async function applyCanvasHistory(direction: "undo" | "redo") {
-    if (
-      applyingCanvasHistoryRef.current ||
-      isUploadingImages ||
-      isImportingLink ||
-      isSavingImageName ||
-      isSavingCanvasImagePosition ||
-      pendingCanvasImageDeletes > 0 ||
-      deletingCanvasImageIdsRef.current.size > 0
-    ) {
-      return;
-    }
-    const source =
-      direction === "undo" ? undoHistoryRef.current : redoHistoryRef.current;
-    const entry = source[source.length - 1];
-    if (!entry) return;
-
-    applyingCanvasHistoryRef.current = true;
-    setIsApplyingCanvasHistory(true);
-    setCanvasError(null);
-    try {
-      await restoreCanvasSnapshot(
-        direction === "undo" ? entry.before : entry.after,
-      );
-      source.pop();
-      const destination =
-        direction === "undo" ? redoHistoryRef.current : undoHistoryRef.current;
-      destination.push(entry);
-      updateCanvasHistoryAvailability();
-    } catch (error) {
-      console.error(`Could not ${direction} canvas action:`, error);
-      setCanvasError(
-        `Could not ${direction} the last canvas action. ${
-          error instanceof Error
-            ? error.message
-            : getCanvasImageErrorMessage(error)
-        }`,
-      );
-    } finally {
-      applyingCanvasHistoryRef.current = false;
-      setIsApplyingCanvasHistory(false);
-    }
-  }
-
-  function undoCanvasAction() {
-    void applyCanvasHistory("undo");
-  }
-
-  function redoCanvasAction() {
-    void applyCanvasHistory("redo");
-  }
-
   function moveSelectedCanvasItem(direction: -1 | 1) {
     if (
       applyingCanvasHistoryRef.current ||
@@ -3231,662 +2614,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     updateCanvasItemOrder(nextOrder);
     recordCanvasHistory(before, getCanvasSnapshot());
     return true;
-  }
-
-  function getCanvasAgentContext(
-    includeWholeCanvas = false,
-  ): AgentCanvasContext {
-    const useWholeCanvas = includeWholeCanvas;
-    const selectedKey = useWholeCanvas ? null : selectedCanvasItem;
-    if (!useWholeCanvas && !selectedKey) {
-      return { scope: "selection", selectedKey: null, items: [] };
-    }
-
-    const snapshot = getCanvasSnapshot();
-    const selectedShape = selectedKey?.startsWith("shape:")
-      ? snapshot.shapes.find((shape) => `shape:${shape.id}` === selectedKey)
-      : undefined;
-    const selectedFrame =
-      selectedShape?.kind === "Frame" ? selectedShape : undefined;
-    const parentByKey = getCanvasFrameParentMap(snapshot.shapes);
-    const keys = useWholeCanvas
-      ? normalizeCanvasItemOrder(
-          canvasItemOrderRef.current,
-          snapshot.shapes,
-          snapshot.images,
-        ).filter((key) => !parentByKey.has(key))
-      : selectedFrame && selectedKey
-        ? [
-            selectedKey,
-            ...getCanvasDescendantItemKeys(snapshot.shapes, selectedKey),
-          ]
-        : selectedKey
-          ? [selectedKey]
-          : [];
-    const canEditProject =
-      !isProjectId(projectId) || canvasEditableProjectId === projectId;
-    const items = keys.flatMap((key): AgentCanvasItemContext[] => {
-      const image = snapshot.images.find((item) => `image:${item.id}` === key);
-      const shape = snapshot.shapes.find((item) => `shape:${item.id}` === key);
-      if (!image && !shape) return [];
-
-      const [, id] = key.split(":");
-      const selector = image
-        ? `[data-canvas-image-id="${id}"]`
-        : `[data-canvas-shape-id="${id}"]`;
-      const element = canvasWorldRef.current?.querySelector<HTMLElement>(
-        selector,
-      );
-      const rect = element?.getBoundingClientRect();
-      const zoom = Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM);
-      const measuredWidth =
-        rect && rect.width > 0 ? rect.width / zoom : undefined;
-      const measuredHeight =
-        rect && rect.height > 0 ? rect.height / zoom : undefined;
-      const width =
-        shape?.kind === "Frame"
-          ? shape.width
-          : image?.width ?? measuredWidth ??
-            (shape?.kind === "Link" ? 256 : 120);
-      const height =
-        shape?.kind === "Frame"
-          ? shape.height
-          : image?.height ?? measuredHeight ??
-            (shape?.kind === "Link" ? 64 : 120);
-      const kind = image
-        ? image.mimeType && isCanvasVideoType(image.mimeType)
-          ? "video"
-          : "image"
-        : shape?.kind === "Frame"
-          ? "frame"
-          : shape?.kind === "Link"
-            ? "link"
-            : "shape";
-
-      return [
-        {
-          key,
-          name:
-            canvasItemNames[key] ??
-            (image
-              ? image.fileName
-              : shape?.kind === "Frame"
-                ? shape.name
-                : shape?.kind === "Link"
-                  ? "Link"
-                  : (shape?.kind ?? "Canvas item")),
-          kind,
-          x: image?.x ?? shape?.x ?? 0,
-          y: image?.y ?? shape?.y ?? 0,
-          width,
-          height,
-          ...(shape?.kind === "Frame"
-            ? { fill: shape.fill ?? "#ffffff" }
-            : {}),
-          editable:
-            canEditProject &&
-            !(selectedFrame && key === selectedKey),
-        },
-      ];
-    });
-
-    return {
-      scope: useWholeCanvas ? "canvas" : "selection",
-      selectedKey,
-      items,
-    };
-  }
-
-  async function previewCanvasAgentChanges(
-    changes: AgentCanvasChange[],
-    originalContext: AgentCanvasContext,
-    generatedImages: AgentGeneratedImage[] = [],
-  ): Promise<void> {
-    if (
-      applyingCanvasHistoryRef.current ||
-      isUploadingImages ||
-      isImportingLink ||
-      isSavingImageName ||
-      isSavingCanvasImagePosition ||
-      pendingCanvasImageDeletes > 0
-    ) {
-      throw new Error("Wait for the current canvas change to finish.");
-    }
-    if (agentCanvasPreviewRef.current) {
-      throw new Error("Another canvas proposal is already being reviewed.");
-    }
-
-    const currentContext = getCanvasAgentContext(
-      originalContext.scope === "canvas",
-    );
-    if (
-      currentContext.scope !== originalContext.scope ||
-      currentContext.selectedKey !== originalContext.selectedKey ||
-      currentContext.items.length !== originalContext.items.length
-    ) {
-      throw new Error(
-        "The canvas context changed while the proposal was being reviewed. Ask the agent again.",
-      );
-    }
-    const currentByKey = new Map(
-      currentContext.items.map((item) => [item.key, item]),
-    );
-    for (const original of originalContext.items) {
-      const current = currentByKey.get(original.key);
-      if (
-        !current ||
-        current.x !== original.x ||
-        current.y !== original.y ||
-        current.width !== original.width ||
-        current.height !== original.height ||
-        current.fill !== original.fill
-      ) {
-        throw new Error(
-          "A canvas item changed while the proposal was being reviewed. Ask the agent again.",
-        );
-      }
-    }
-
-    const allowedItems = new Map(
-      originalContext.items
-        .filter((item) => item.editable)
-        .map((item) => [item.key, item]),
-    );
-    const changeByKey = new Map<string, AgentCanvasChange>();
-    for (const change of changes) {
-      const target = allowedItems.get(change.targetKey);
-      if (!target || changeByKey.has(change.targetKey)) {
-        throw new Error("The agent proposed a change outside the supplied canvas context.");
-      }
-      if (
-        (change.x !== undefined &&
-          (!Number.isFinite(change.x) || Math.abs(change.x) > 1_000_000)) ||
-        (change.y !== undefined &&
-          (!Number.isFinite(change.y) || Math.abs(change.y) > 1_000_000))
-      ) {
-        throw new Error("The agent proposed an invalid canvas position.");
-      }
-      if (
-        change.width !== undefined &&
-        (change.width < 1 || change.width > 20_000)
-      ) {
-        throw new Error("The agent proposed an invalid canvas width.");
-      }
-      if (
-        change.height !== undefined &&
-        (change.height < 1 || change.height > 20_000)
-      ) {
-        throw new Error("The agent proposed an invalid canvas height.");
-      }
-      if (
-        (change.width !== undefined || change.height !== undefined) &&
-        target.kind !== "image" &&
-        target.kind !== "video" &&
-        target.kind !== "frame"
-      ) {
-        throw new Error("The agent cannot resize this canvas item.");
-      }
-      if (
-        (target.kind === "image" || target.kind === "video") &&
-        (change.width !== undefined || change.height !== undefined) &&
-        (change.width === undefined ||
-          change.height === undefined ||
-          Math.abs(
-            change.width / change.height - target.width / target.height,
-          ) > 0.02)
-      ) {
-        throw new Error("The proposed media size would distort its aspect ratio.");
-      }
-      if (
-        change.fill !== undefined &&
-        (target.kind !== "frame" || !/^#[\da-f]{6}$/i.test(change.fill))
-      ) {
-        throw new Error("The agent proposed an invalid frame color.");
-      }
-      changeByKey.set(change.targetKey, change);
-    }
-    if (changeByKey.size === 0 && generatedImages.length === 0) {
-      throw new Error("There are no proposed canvas changes to apply.");
-    }
-
-    const before = getCanvasSnapshot();
-    const uploadedGeneratedImages: {
-      image: CanvasImage;
-      file: File;
-      sourceKey: string;
-    }[] = [];
-    if (generatedImages.length > 0) {
-      if (!isProjectId(projectId)) {
-        throw new Error("Save this project before adding generated images.");
-      }
-
-      const entries = generatedImages.map((generated) => {
-        const source = allowedItems.get(generated.sourceKey);
-        if (!source || source.kind !== "image") {
-          throw new Error("The generated image does not match the selected image.");
-        }
-        if (generated.mediaType !== "image/png") {
-          throw new Error("The generated image has an unsupported format.");
-        }
-        const bytes = Uint8Array.from(
-          atob(generated.data),
-          (character) => character.charCodeAt(0),
-        );
-        const file = new File([bytes], generated.fileName, {
-          type: generated.mediaType,
-        });
-        return {
-          generated,
-          file,
-          position: snapCanvasPosition(
-            source.x + source.width + 24,
-            source.y,
-          ),
-        };
-      });
-      let uploads: CanvasMediaUpload[] = [];
-      try {
-        uploads = await getCanvasMediaUploads(
-          projectId,
-          entries.map(({ file }) => ({ file })),
-        );
-        const transfers = await settleWithConcurrency(
-          entries.map((entry, index) => ({ entry, upload: uploads[index] })),
-          CANVAS_MEDIA_PARALLEL_TRANSFERS,
-          ({ entry, upload }) =>
-            uploadCanvasMediaToR2(entry.file, upload.uploadUrl),
-        );
-        const failedTransfer = transfers.find(
-          (result) => result.status === "rejected",
-        );
-        if (failedTransfer?.status === "rejected") {
-          throw failedTransfer.reason;
-        }
-      } catch (error) {
-        await removeIncompleteCanvasMedia(
-          projectId,
-          (uploads ?? []).map((upload) => ({
-            storagePath: upload.storagePath,
-            storageProvider: "r2" as const,
-          })),
-        );
-        throw new Error(
-          `Could not save the generated image to project storage. ${getCanvasImageErrorMessage(error)}`,
-        );
-      }
-      uploadedGeneratedImages.push(
-        ...entries.map(({ generated, file, position }, index) => ({
-          image: {
-            id: crypto.randomUUID(),
-            storageProvider: "r2" as const,
-            storagePath: uploads[index].storagePath,
-            sourceUrl: null,
-            fileName: file.name,
-            fileSize: file.size,
-            mimeType: file.type,
-            createdAt: new Date().toISOString(),
-            x: position.x,
-            y: position.y,
-            width: null,
-            height: null,
-            aspectLocked: false,
-            signedUrl: uploads[index].signedUrl,
-          },
-          file,
-          sourceKey: generated.sourceKey,
-        })),
-      );
-    }
-
-    const contextAfterUpload = getCanvasAgentContext(
-      originalContext.scope === "canvas",
-    );
-    if (
-      contextAfterUpload.scope !== originalContext.scope ||
-      contextAfterUpload.selectedKey !== originalContext.selectedKey ||
-      contextAfterUpload.items.length !== originalContext.items.length ||
-      originalContext.items.some((original) => {
-        const current = contextAfterUpload.items.find(
-          (item) => item.key === original.key,
-        );
-        return (
-          !current ||
-          current.x !== original.x ||
-          current.y !== original.y ||
-          current.width !== original.width ||
-          current.height !== original.height ||
-          current.fill !== original.fill
-        );
-      })
-    ) {
-      if (isProjectId(projectId) && uploadedGeneratedImages.length > 0) {
-        await removeIncompleteCanvasMedia(
-          projectId,
-          uploadedGeneratedImages.flatMap(({ image }) =>
-            image.storagePath
-              ? [
-                  {
-                    storagePath: image.storagePath,
-                    storageProvider: "r2" as const,
-                  },
-                ]
-              : [],
-          ),
-        );
-      }
-      throw new Error(
-        "The canvas changed while the generated image was being saved. Ask the agent again.",
-      );
-    }
-
-    const shapesByKey = new Map(
-      before.shapes.map((shape) => [`shape:${shape.id}`, shape]),
-    );
-    const imagesByKey = new Map(
-      before.images.map((image) => [`image:${image.id}`, image]),
-    );
-    const descendantPositionDeltas = new Map<
-      string,
-      { x: number; y: number }
-    >();
-    for (const shape of before.shapes) {
-      if (shape.kind !== "Frame") continue;
-      const change = changeByKey.get(`shape:${shape.id}`);
-      if (!change || (change.x === undefined && change.y === undefined)) {
-        continue;
-      }
-
-      const deltaX = (change.x ?? shape.x) - shape.x;
-      const deltaY = (change.y ?? shape.y) - shape.y;
-      if (deltaX === 0 && deltaY === 0) continue;
-
-      for (const childKey of getCanvasDescendantItemKeys(
-        before.shapes,
-        `shape:${shape.id}`,
-      )) {
-        const childShape = shapesByKey.get(childKey);
-        const childImage = imagesByKey.get(childKey);
-        const child = childShape ?? childImage;
-        if (!child) continue;
-        const previousDelta = descendantPositionDeltas.get(childKey);
-        descendantPositionDeltas.set(childKey, {
-          x: (previousDelta?.x ?? 0) + deltaX,
-          y: (previousDelta?.y ?? 0) + deltaY,
-        });
-      }
-    }
-
-    const after: CanvasSnapshot = {
-      ...before,
-      shapes: before.shapes.map((shape) => {
-        const change = changeByKey.get(`shape:${shape.id}`);
-        const descendantDelta = descendantPositionDeltas.get(
-          `shape:${shape.id}`,
-        );
-        if (!change && !descendantDelta) return shape;
-        if (
-          change &&
-          shape.kind !== "Frame" &&
-          (change.width !== undefined ||
-            change.height !== undefined ||
-            change.fill !== undefined)
-        ) {
-          throw new Error("The agent proposed an unsupported shape change.");
-        }
-        return {
-          ...shape,
-          x: change?.x ?? shape.x + (descendantDelta?.x ?? 0),
-          y: change?.y ?? shape.y + (descendantDelta?.y ?? 0),
-          ...(shape.kind === "Frame"
-            ? {
-                width: change?.width ?? shape.width,
-                height: change?.height ?? shape.height,
-                fill: change?.fill ?? shape.fill,
-              }
-            : {}),
-        };
-      }),
-      images: [
-        ...before.images.map((image) => {
-          const sourceKey = `image:${image.id}`;
-          const redirected = uploadedGeneratedImages.some(
-            (generated) => generated.sourceKey === sourceKey,
-          );
-          const change = redirected ? undefined : changeByKey.get(sourceKey);
-          const descendantDelta = descendantPositionDeltas.get(sourceKey);
-          if (!change && !descendantDelta) return image;
-          return {
-            ...image,
-            x: change?.x ?? image.x + (descendantDelta?.x ?? 0),
-            y: change?.y ?? image.y + (descendantDelta?.y ?? 0),
-            width: change?.width ?? image.width,
-            height: change?.height ?? image.height,
-          };
-        }),
-        ...uploadedGeneratedImages.map(({ image, file, sourceKey }) => {
-          const change = changeByKey.get(sourceKey);
-          return {
-            ...image,
-            x: change?.x ?? image.x,
-            y: change?.y ?? image.y,
-            width: change?.width ?? image.width,
-            height: change?.height ?? image.height,
-            sourceFile: file,
-          };
-        }),
-      ],
-      itemOrder: [...before.itemOrder],
-    };
-
-    for (const { image, sourceKey } of uploadedGeneratedImages) {
-      const imageKey = `image:${image.id}`;
-      const sourceIndex = after.itemOrder.indexOf(sourceKey);
-      after.itemOrder.splice(
-        sourceIndex >= 0 ? sourceIndex + 1 : after.itemOrder.length,
-        0,
-        imageKey,
-      );
-      const frames = after.shapes.filter(
-        (shape): shape is Extract<CanvasShape, { kind: "Frame" }> =>
-          shape.kind === "Frame",
-      );
-      const positionedImage =
-        after.images.find((candidate) => candidate.id === image.id) ?? image;
-      const parent = frames
-        .filter((frame) =>
-          isCanvasPointInsideFrame(
-            { x: positionedImage.x, y: positionedImage.y },
-            frame,
-          ),
-        )
-        .sort(
-          (left, right) =>
-            left.width * left.height - right.width * right.height,
-        )[0];
-      if (parent) {
-        after.shapes = reparentCanvasItems(after.shapes, parent.id, [imageKey]);
-      }
-    }
-
-    applyingCanvasHistoryRef.current = true;
-    setIsApplyingCanvasHistory(true);
-    setCanvasError(null);
-    agentCanvasPreviewRef.current = {
-      before,
-      after,
-      projectId,
-      transientImageIds: uploadedGeneratedImages.map(({ image }) => image.id),
-    };
-    applyCanvasSnapshotToMemory(after);
-  }
-
-  async function persistCanvasAgentPreview(preview: CanvasAgentPreview) {
-    if (!isProjectId(preview.projectId)) return;
-    if (preview.projectId !== projectId) {
-      throw new Error("The project changed while reviewing this proposal.");
-    }
-
-    const changedImages = preview.after.images.filter((image) => {
-      const beforeImage = preview.before.images.find(
-        (candidate) => candidate.id === image.id,
-      );
-      return (
-        !beforeImage ||
-        beforeImage.fileName !== image.fileName ||
-        beforeImage.x !== image.x ||
-        beforeImage.y !== image.y ||
-        beforeImage.width !== image.width ||
-        beforeImage.height !== image.height ||
-        beforeImage.aspectLocked !== image.aspectLocked
-      );
-    });
-    if (changedImages.length > 0) {
-      const { error } = await createBrowserSupabaseClient().rpc(
-        "apply_canvas_image_changes",
-        {
-          target_project_id: projectId,
-          upsert_images: changedImages.map(toCanvasImageRow),
-          delete_image_ids: [],
-        },
-      );
-      if (error) throw error;
-    }
-
-    scheduleCanvasStateSave();
-    const saveChange = canvasStateChangeRef.current;
-    flushCanvasStateSave(false, true);
-    await canvasStateSaveQueueRef.current;
-    if (canvasStateSavedChangeRef.current < saveChange) {
-      throw new Error("Could not save the approved canvas changes. Try again.");
-    }
-  }
-
-  async function keepCanvasAgentChanges(): Promise<string> {
-    const preview = agentCanvasPreviewRef.current;
-    if (!preview) throw new Error("There is no canvas proposal to keep.");
-
-    await persistCanvasAgentPreview(preview);
-    const checkpointId = crypto.randomUUID();
-    agentCanvasCheckpointsRef.current.set(checkpointId, {
-      projectId,
-      snapshot: preview.before,
-    });
-    agentCanvasPreviewRef.current = null;
-    applyingCanvasHistoryRef.current = false;
-    setIsApplyingCanvasHistory(false);
-    recordCanvasHistory(preview.before, preview.after);
-    return checkpointId;
-  }
-
-  async function discardCanvasAgentChanges() {
-    const preview = agentCanvasPreviewRef.current;
-    if (!preview) throw new Error("There is no canvas proposal to decline.");
-
-    if (isProjectId(preview.projectId)) {
-      try {
-        await restoreCanvasSnapshot(
-          preview.before,
-          new Set(preview.transientImageIds),
-        );
-        flushCanvasStateSave(false, true);
-        await canvasStateSaveQueueRef.current;
-        if (
-          canvasStateSavedChangeRef.current < canvasStateChangeRef.current
-        ) {
-          throw new Error("Could not save the declined canvas changes. Try again.");
-        }
-      } catch (error) {
-        applyCanvasSnapshotToMemory(preview.after);
-        throw error;
-      }
-    } else {
-      applyCanvasSnapshotToMemory(preview.before);
-    }
-
-    agentCanvasPreviewRef.current = null;
-    applyingCanvasHistoryRef.current = false;
-    setIsApplyingCanvasHistory(false);
-    setCanvasError(null);
-  }
-
-  async function restoreCanvasAgentCheckpoint(checkpointId: string) {
-    const checkpoint = agentCanvasCheckpointsRef.current.get(checkpointId);
-    if (!checkpoint || checkpoint.projectId !== projectId) {
-      throw new Error(
-        "This canvas checkpoint is no longer available for the current project.",
-      );
-    }
-    if (
-      applyingCanvasHistoryRef.current ||
-      isUploadingImages ||
-      isImportingLink ||
-      isSavingImageName ||
-      isSavingCanvasImagePosition ||
-      pendingCanvasImageDeletes > 0 ||
-      deletingCanvasImageIdsRef.current.size > 0
-    ) {
-      throw new Error("Wait for the current canvas change to finish.");
-    }
-
-    const before = getCanvasSnapshot();
-    applyingCanvasHistoryRef.current = true;
-    setIsApplyingCanvasHistory(true);
-    setCanvasError(null);
-    try {
-      const savedProjectId = isProjectId(projectId) ? projectId : null;
-      const currentImageIds = new Set(
-        canvasImagesRef.current.map((image) => image.id),
-      );
-      const checkpointSnapshot: CanvasSnapshot = {
-        ...checkpoint.snapshot,
-        images: await Promise.all(
-          checkpoint.snapshot.images.map(async (image) => {
-            if (
-              !image.storagePath ||
-              image.sourceFile ||
-              currentImageIds.has(image.id) ||
-              !savedProjectId
-            ) {
-              return image;
-            }
-
-            let imageData: Blob;
-            if (image.storageProvider === "r2") {
-              imageData = await downloadCanvasMediaFromR2(
-                savedProjectId,
-                image.storagePath,
-              );
-            } else {
-              const { data, error } = await createBrowserSupabaseClient()
-                .storage.from(CANVAS_IMAGE_BUCKET)
-                .download(image.storagePath);
-              if (error) throw error;
-              if (!data) {
-                throw new Error(
-                  "Could not retrieve a canvas image for this checkpoint.",
-                );
-              }
-              imageData = data;
-            }
-
-            return {
-              ...image,
-              sourceFile: new File([imageData], image.fileName, {
-                type: image.mimeType ?? "",
-                lastModified: getCanvasImageLastModified(image.createdAt),
-              }),
-            };
-          }),
-        ),
-      };
-      await restoreCanvasSnapshot(checkpointSnapshot);
-      applyingCanvasHistoryRef.current = false;
-      setIsApplyingCanvasHistory(false);
-      recordCanvasHistory(before, checkpointSnapshot);
-    } finally {
-      applyingCanvasHistoryRef.current = false;
-      setIsApplyingCanvasHistory(false);
-    }
   }
 
   async function autoArrangeCanvas() {
@@ -4118,25 +2845,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       const client = createBrowserSupabaseClient();
       let sourceFile = image.sourceFile;
       if (image.storagePath && !sourceFile) {
-        let imageData: Blob;
-        if (image.storageProvider === "r2") {
-          imageData = await downloadCanvasMediaFromR2(
-            projectId,
-            image.storagePath,
-          );
-        } else {
-          const { data, error: downloadError } = await client.storage
-            .from(CANVAS_IMAGE_BUCKET)
-            .download(image.storagePath);
-          if (downloadError) throw downloadError;
-          if (!data) throw new Error("Could not keep a copy for undo.");
-          imageData = data;
-        }
-
-        sourceFile = new File([imageData], image.fileName, {
-          type: image.mimeType ?? "",
-          lastModified: getCanvasImageLastModified(image.createdAt),
-        });
+        sourceFile = await ensureCanvasImageSourceFile(
+          image,
+          projectId,
+          "Could not keep a copy for undo.",
+        );
       }
       if (sourceFile) {
         imageForRollback = { ...image, sourceFile };
@@ -4343,28 +3056,13 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         images.map(async (image) => {
           if (!image.storagePath || image.sourceFile) return image;
 
-          let imageData: Blob;
-          if (image.storageProvider === "r2") {
-            imageData = await downloadCanvasMediaFromR2(
-              projectId!,
-              image.storagePath,
-            );
-          } else {
-            if (!client) throw new Error("The project client is unavailable.");
-            const { data, error } = await client.storage
-              .from(CANVAS_IMAGE_BUCKET)
-              .download(image.storagePath);
-            if (error) throw error;
-            if (!data) throw new Error("Could not keep a copy for undo.");
-            imageData = data;
-          }
-
           return {
             ...image,
-            sourceFile: new File([imageData], image.fileName, {
-              type: image.mimeType ?? "",
-              lastModified: getCanvasImageLastModified(image.createdAt),
-            }),
+            sourceFile: await ensureCanvasImageSourceFile(
+              image,
+              projectId!,
+              "Could not keep a copy for undo.",
+            ),
           };
         }),
       );
@@ -5111,188 +3809,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
   }
 
-  function updateCanvasImportJobs(
-    update: (jobs: CanvasImportJob[]) => CanvasImportJob[],
-  ) {
-    setCanvasImportJobs(update);
-  }
-
-  async function processCanvasImportQueue() {
-    if (canvasImportWorkerRef.current) return;
-    canvasImportWorkerRef.current = true;
-
-    try {
-      while (
-        !canvasImportUnmountedRef.current &&
-        canvasImportQueueRef.current.length > 0
-      ) {
-        const [job, ...remaining] = canvasImportQueueRef.current;
-        canvasImportQueueRef.current = remaining;
-        updateCanvasImportJobs((current) =>
-          current.filter((queuedJob) => queuedJob.id !== job.id),
-        );
-        setActiveCanvasImport(job);
-        setCanvasError(null);
-        setCanvasDuplicateWarning(null);
-        if (job.kind === "files") {
-          setIsUploadingImages(true);
-        } else {
-          setIsImportingLink(true);
-        }
-
-        try {
-          if (job.kind === "files") {
-            await processCanvasFileUpload(job.files, job.position);
-          } else {
-            await processCanvasImageFromUrl(job.url, job.position);
-          }
-        } catch (error) {
-          const message = getCanvasImageErrorMessage(error);
-          console.error(`Could not process canvas import "${job.label}":`, error);
-          setCanvasError(message);
-          updateCanvasImportJobs((current) => [
-            ...current,
-            { ...job, status: "failed", error: message },
-          ]);
-        } finally {
-          setIsUploadingImages(false);
-          setIsImportingLink(false);
-          setActiveCanvasImport(null);
-        }
-      }
-    } finally {
-      canvasImportWorkerRef.current = false;
-    }
-  }
-
-  function enqueueCanvasImport(
-    job: CanvasImportJobInput,
-  ) {
-    const queuedJob: CanvasImportJob = {
-      ...job,
-      id: ++canvasImportJobIdRef.current,
-      status: "queued",
-    };
-    canvasImportQueueRef.current = [
-      ...canvasImportQueueRef.current,
-      queuedJob,
-    ];
-    updateCanvasImportJobs((current) => [...current, queuedJob]);
-    void processCanvasImportQueue();
-  }
-
-  function enqueueCanvasFiles(
-    files: File[],
-    dropPosition?: { x: number; y: number },
-  ) {
-    if (files.length === 0) return;
-    if (!isProjectId(projectId)) {
-      setCanvasError("Open a saved project before uploading images.");
-      return;
-    }
-    if (!canvasImagesLoadedRef.current) {
-      setCanvasError("Wait for the canvas media to finish loading.");
-      return;
-    }
-    if (
-      isSavingCanvasImagePosition ||
-      isSavingImageName ||
-      applyingCanvasHistoryRef.current
-    ) {
-      setCanvasError("Wait for the current canvas change to finish.");
-      return;
-    }
-
-    const position = dropPosition ??
-      getCanvasCenterPosition() ?? { x: 0, y: 0 };
-    const label =
-      files.length === 1 ? files[0].name : `${files.length} files`;
-    enqueueCanvasImport({
-      kind: "files",
-      label,
-      files,
-      position,
-    });
-  }
-
-  function enqueueCanvasUrlImport(
-    value: string,
-    dropPosition?: { x: number; y: number },
-  ) {
-    if (!isProjectId(projectId)) {
-      throw new Error("Open a saved project before importing image links.");
-    }
-    if (!canvasImagesLoadedRef.current) {
-      throw new Error("Wait for the canvas media to finish loading.");
-    }
-    if (
-      isSavingCanvasImagePosition ||
-      isSavingImageName ||
-      applyingCanvasHistoryRef.current
-    ) {
-      throw new Error("Wait for the current canvas change to finish.");
-    }
-
-    const url = parseCanvasHttpsUrl(value);
-    const platform = detectMediaPlatform(url);
-    if (platform.refusesApps) {
-      throw new Error(refuseAppsMessage(platform));
-    }
-
-    const position = dropPosition ??
-      getCanvasCenterPosition() ?? { x: 0, y: 0 };
-    enqueueCanvasImport({
-      kind: "url",
-      label: new URL(url.href).hostname,
-      url: url.href,
-      position,
-    });
-  }
-
-  function removeCanvasImport(jobId: number) {
-    canvasImportQueueRef.current = canvasImportQueueRef.current.filter(
-      (job) => job.id !== jobId,
-    );
-    updateCanvasImportJobs((current) =>
-      current.filter((job) => job.id !== jobId),
-    );
-  }
-
-  function retryCanvasImport(jobId: number) {
-    const failedJob = canvasImportJobs.find(
-      (job) => job.id === jobId && job.status === "failed",
-    );
-    if (!failedJob) return;
-
-    const queuedJob: CanvasImportJob = {
-      ...failedJob,
-      status: "queued",
-      error: undefined,
-    };
-    canvasImportQueueRef.current = [
-      ...canvasImportQueueRef.current,
-      queuedJob,
-    ];
-    updateCanvasImportJobs((current) =>
-      current.map((job) => (job.id === jobId ? queuedJob : job)),
-    );
-    void processCanvasImportQueue();
-  }
-
-  useEffect(() => {
-    canvasImportUnmountedRef.current = false;
-    return () => {
-      canvasImportUnmountedRef.current = true;
-      canvasImportQueueRef.current = [];
-    };
-  }, []);
-
-  function handleImageInputChange(event: ReactChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
-    enqueueCanvasFiles(files);
-  }
-
   function addCanvasLinkCard(
     value: string,
     position?: { x: number; y: number },
@@ -5681,7 +4197,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         style.height = previous[index].height;
       });
     };
-  }, [setCanvasPan, showCanvasTabWarning, updateCanvasZoom]);
+  }, [canvasPanRef, canvasZoomRef, setCanvasPan, showCanvasTabWarning, updateCanvasZoom]);
 
   useLayoutEffect(() => {
     const panel = zoomPanelRef.current;
@@ -5693,144 +4209,37 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     }
   }, []);
 
-  useLayoutEffect(() => {
-    const canvasWorld = canvasWorldRef.current;
-    canvasZoomRef.current = canvasZoom;
-    updateCanvasRulerTransform(
-      canvasPanRef.current.x,
-      canvasPanRef.current.y,
-      canvasZoom,
-    );
-    if (!canvasWorld) return;
-
-    canvasWorld.style.transform = `translate3d(${canvasPanRef.current.x}px, ${canvasPanRef.current.y}px, 0) scale(${canvasZoom})`;
-  }, [canvasZoom]);
-
-  useEffect(() => {
-    updateCanvasRulerTransform(
-      canvasPanRef.current.x,
-      canvasPanRef.current.y,
-      canvasZoomRef.current,
-    );
-  }, [projectId]);
-
-  useEffect(() => {
-    if (!isProjectId(projectId)) {
-      canvasStateLoadedRef.current = true;
-      return;
-    }
-
-    const canvasProjectId = projectId;
-    let active = true;
-    agentCanvasPreviewRef.current = null;
-    applyingCanvasHistoryRef.current = false;
-    canvasStateLoadedRef.current = false;
-    canvasCanSaveRef.current = false;
-    async function loadCanvasState() {
-      let canSave = false;
-      try {
-        const client = createBrowserSupabaseClient();
-        const [{ data: session }, { data: project, error }] = await Promise.all(
-          [
-            client.auth.getSession(),
-            client
-              .from("projects")
-              .select(
-                "user_id, project_canvas_states(shapes, item_order, folder_name, item_names, pan_x, pan_y, zoom, grid_visible, grid_opacity, snap_to_grid, revision)",
-              )
-              .eq("id", canvasProjectId)
-              .maybeSingle()
-              .returns<{
-                user_id: string;
-                project_canvas_states: CanvasStateRow | null;
-              }>(),
-          ],
-        );
-
-        if (error) throw error;
-        if (!active) return;
-
-        const savedState = project?.project_canvas_states ?? null;
-        canvasStateProjectRef.current = canvasProjectId;
-        canvasStateRevisionRef.current = savedState?.revision ?? 0;
-        canvasStateSavedChangeRef.current = canvasStateChangeRef.current;
-        canSave = Boolean(
-          project && project.user_id === session.session?.user.id,
-        );
-        const folderName = savedState
-          ? normalizeCanvasFolderName(savedState.folder_name)
-          : DEFAULT_CANVAS_FOLDER_NAME;
-        const itemNames = normalizeCanvasItemNames(savedState?.item_names);
-        setCanvasFolderName(folderName);
-        setCanvasItemNames(itemNames);
-        canvasStateRef.current = {
-          ...canvasStateRef.current,
-          folderName,
-          itemNames,
-        };
-        if (!savedState) return;
-
-        const state: CanvasState = {
-          shapes: savedState.shapes,
-          itemOrder: normalizeCanvasItemOrder(
-            Array.isArray(savedState.item_order)
-              ? savedState.item_order.filter(
-                  (key): key is string => typeof key === "string",
-                )
-              : [],
-            savedState.shapes,
-            canvasImagesRef.current,
-            !canvasImagesLoadedRef.current,
-          ),
-          folderName,
-          itemNames,
-          panX: savedState.pan_x,
-          panY: savedState.pan_y,
-          zoom: savedState.zoom,
-          gridVisible: savedState.grid_visible,
-          gridOpacity: savedState.grid_opacity,
-          snapToGrid: savedState.snap_to_grid,
-        };
-        canvasStateRef.current = state;
-        canvasItemOrderRef.current = state.itemOrder;
-        setCanvasItemOrderState(state.itemOrder);
-        canvasShapeIdRef.current = state.shapes.reduce(
-          (nextId, shape) => Math.max(nextId, shape.id + 1),
-          0,
-        );
-        setCanvasShapes(state.shapes);
-        setCanvasGridVisible(state.gridVisible);
-        setCanvasGridOpacity(state.gridOpacity);
-        setSnapToGrid(state.snapToGrid);
-        updateCanvasZoom(state.zoom);
-        setCanvasPan(state.panX, state.panY);
-      } catch (error) {
-        console.error("Could not load project canvas state:", error);
-        if (active) setCanvasError(getCanvasStateErrorMessage(error));
-      } finally {
-        if (active) {
-          canvasStateLoadedRef.current = true;
-          canvasCanSaveRef.current = canSave;
-          setIsApplyingCanvasHistory(false);
-          setCanvasEditableProjectId(canSave ? canvasProjectId : null);
-          setCanvasStateReadyKey(`${canvasProjectId}:${canvasReloadKey}`);
-          if (canSave) sweepOrphanedCanvasMedia(canvasProjectId);
-          initializeLoadedFrameMembership();
-        }
-      }
-    }
-
-    void loadCanvasState();
-    return () => {
-      active = false;
-    };
-  }, [
-    initializeLoadedFrameMembership,
+  useLoadCanvasState({
     projectId,
     canvasReloadKey,
+    canvasImagesRef,
+    canvasImagesLoadedRef,
+    canvasItemOrderRef,
+    canvasShapeIdRef,
+    canvasStateRef,
+    canvasStateLoadedRef,
+    canvasCanSaveRef,
+    canvasStateProjectRef,
+    canvasStateRevisionRef,
+    canvasStateChangeRef,
+    canvasStateSavedChangeRef,
+    agentCanvasPreviewRef,
+    applyingCanvasHistoryRef,
     setCanvasPan,
     updateCanvasZoom,
-  ]);
+    initializeLoadedFrameMembership,
+    setCanvasFolderName,
+    setCanvasItemNames,
+    setCanvasItemOrderState,
+    setCanvasShapes,
+    setCanvasGridVisible,
+    setCanvasGridOpacity,
+    setSnapToGrid,
+    setCanvasEditableProjectId,
+    setCanvasStateReadyKey,
+    setIsApplyingCanvasHistory,
+    setCanvasError,
+  });
 
   useEffect(() => {
     if (!isProjectId(projectId)) return;
@@ -6218,331 +4627,24 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           className="pointer-events-none absolute inset-0 flex items-center justify-center will-change-transform"
           style={{ transformOrigin: "center center" }}
         >
-          {canvasShapes.map((shape) => {
-            const { id, x, y } = shape;
-            const shapeClasses = `pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 ${
-              activeTool === "Frame"
-                ? "cursor-crosshair"
-                : activeTool === "Erase"
-                  ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
-                  : movingCanvasItem === `shape:${id}`
-                    ? "cursor-grabbing"
-                    : selectedCanvasItem === `shape:${id}`
-                      ? "cursor-move ring-2 ring-sky-500"
-                      : "cursor-move"
-            }`;
-            const positionStyle = {
-              left: `calc(50% + ${x}px)`,
-              top: `calc(50% + ${y}px)`,
-              zIndex: canvasItemZIndex.get(`shape:${id}`) ?? 0,
-              clipPath: canvasItemClipPaths.get(`shape:${id}`),
-            };
-
-            if (shape.kind === "Link") {
-              const safeUrl = getSafeCanvasLinkUrl(shape.url);
-              const hostname = safeUrl
-                ? new URL(safeUrl).hostname
-                : "Invalid saved link";
-              const siteIcon = safeUrl
-                ? (getCanvasSiteBrandIcon(hostname) ?? (
-                    <Globe
-                      aria-hidden="true"
-                      className="h-[15px] w-[15px] text-black"
-                    />
-                  ))
-                : null;
-
-              return (
-                <div
-                  key={id}
-                  data-canvas-shape-id={id}
-                  data-canvas-link-card
-                  role="group"
-                  aria-label={`Link card: ${hostname}`}
-                  className={`${shapeClasses} w-64 rounded-xl border-2 border-black/10 bg-white p-2 text-black shadow-lg backdrop-blur dark:border-white/10 dark:bg-zinc-900/95 dark:text-white`}
-                  style={positionStyle}
-                >
-                  {safeUrl ? (
-                    <p className="inline-flex rounded text-black hover:opacity-75">
-                      <span className="relative flex h-5 w-5 items-center justify-center overflow-hidden">
-                        {siteIcon}
-                        <span className="sr-only">{hostname}</span>
-                      </span>
-                    </p>
-                  ) : (
-                    <span className="block font-semibold text-red-600">
-                      Invalid saved link
-                    </span>
-                  )}
-
-                  <a
-                    data-canvas-link-anchor
-                    href={safeUrl ?? undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Open ${hostname} in a new tab`}
-                    title={hostname}
-                    onClick={(event) => event.stopPropagation()}
-                    className="text-xs overflow-hidden line-clamp-1 break-words font-semibold leading-tight text-black/50"
-                  >
-                    {shape.url}
-                  </a>
-                </div>
-              );
-            }
-
-            if (shape.kind === "Frame") {
-              return (
-                <div
-                  key={id}
-                  data-canvas-shape-id={id}
-                  data-canvas-frame
-                  role="group"
-                  aria-label={`${shape.name} frame, ${shape.width} by ${shape.height}`}
-                  className={`${shapeClasses} box-border bg-white text-zinc-500`}
-                  style={{
-                    ...positionStyle,
-                    width: shape.width,
-                    height: shape.height,
-                    backgroundColor: shape.fill ?? "#ffffff",
-                  }}
-                >
-                  <div className="pointer-events-none absolute left-0 top-0 -translate-y-full pb-1 text-[10px] font-medium text-zinc-400">
-                    {shape.name} · {shape.width} × {shape.height}
-                  </div>
-                  {activeTool === "Select" &&
-                    selectedCanvasItem === `shape:${id}` &&
-                    CANVAS_RESIZE_HANDLES.map((handle) => (
-                      <button
-                        key={handle.id}
-                        type="button"
-                        aria-label={`Resize frame from ${handle.id}`}
-                        data-canvas-resize-handle={handle.id}
-                        className={`pointer-events-auto absolute z-10 h-2.5 w-2.5 rounded-[1px] border border-white bg-sky-500 p-0 shadow-sm ${handle.position}`}
-                        style={{
-                          cursor: handle.cursor,
-                          width: 8 / canvasZoom,
-                          height: 8 / canvasZoom,
-                          borderWidth: 1 / canvasZoom,
-                        }}
-                      />
-                    ))}
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={id}
-                data-canvas-shape-id={id}
-                role="img"
-                aria-label={`${shape.kind} shape`}
-                className={`${shapeClasses} h-[120px] w-[120px] text-zinc-400 dark:text-zinc-500`}
-                style={positionStyle}
-              >
-                <svg
-                  viewBox="0 0 120 120"
-                  fill="none"
-                  className="h-full w-full"
-                  aria-hidden="true"
-                >
-                  {shape.kind === "Triangle" ? (
-                    <polygon points="60,4 116,112 4,112" fill="currentColor" />
-                  ) : shape.kind === "Square" ? (
-                    <rect
-                      x="4"
-                      y="4"
-                      width="112"
-                      height="112"
-                      fill="currentColor"
-                    />
-                  ) : shape.kind === "Circle" ? (
-                    <circle cx="60" cy="60" r="56" fill="currentColor" />
-                  ) : (
-                    <rect
-                      x="4"
-                      y="56"
-                      width="112"
-                      height="8"
-                      fill="currentColor"
-                    />
-                  )}
-                </svg>
-              </div>
-            );
-          })}
-          {canvasImages.map((image) => {
-            const hasCustomSize = image.width !== null && image.height !== null;
-            const isVideo =
-              !!image.mimeType && isCanvasVideoType(image.mimeType);
-            const isSelected = selectedCanvasItem === `image:${image.id}`;
-            const isPlaying = playingCanvasVideoIds.has(image.id);
-
-            // Images: capped to a sensible size unless the user resized them
-            const imageSizeStyle = hasCustomSize
-              ? {
-                  width: "100%",
-                  height: "100%",
-                  maxWidth: "none",
-                  maxHeight: "none",
-                  objectFit: "fill" as const,
-                }
-              : { maxHeight: "32rem", maxWidth: "min(80vw, 32rem)" };
-
-            // Videos: original size, no caps, no letterboxing
-            const videoSizeStyle = hasCustomSize
-              ? {
-                  width: "100%",
-                  height: "100%",
-                  maxWidth: "none",
-                  maxHeight: "none",
-                  objectFit: "fill" as const,
-                }
-              : { maxWidth: "none", maxHeight: "none" };
-
-            return (
-              <div
-                key={image.id}
-                data-canvas-image-id={image.id}
-                role="group"
-                aria-label={`Image ${image.fileName}`}
-                className={`group pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 ${
-                  hasCustomSize ? "" : "w-fit"
-                } ${
-                  activeTool === "Frame"
-                    ? "cursor-crosshair"
-                    : activeTool === "Erase"
-                      ? "cursor-pointer hover:ring-2 hover:ring-rose-500"
-                      : movingCanvasItem === `image:${image.id}`
-                        ? "cursor-grabbing"
-                        : isSelected
-                          ? "cursor-move ring-2 ring-sky-500"
-                          : "cursor-move"
-                }`}
-                style={{
-                  left: `calc(50% + ${image.x}px)`,
-                  top: `calc(50% + ${image.y}px)`,
-                  width: image.width ?? undefined,
-                  height: image.height ?? undefined,
-                  zIndex: canvasItemZIndex.get(`image:${image.id}`) ?? 0,
-                  clipPath: canvasItemClipPaths.get(`image:${image.id}`),
-                }}
-                title="Right-click to view image details"
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setImageDetails(image);
-                }}
-              >
-                {!image.signedUrl ? (
-                  <div
-                    className="flex items-center justify-center bg-zinc-200/80 px-3 text-center text-xs font-semibold text-black/50 dark:bg-zinc-800/80 dark:text-white/50"
-                    style={
-                      hasCustomSize
-                        ? { width: "100%", height: "100%" }
-                        : { width: 192, height: 128 }
-                    }
-                  >
-                    Preview unavailable
-                  </div>
-                ) : isVideo ? (
-                  <div
-                    className={`relative ${hasCustomSize ? "h-full w-full" : "h-fit w-fit"}`}
-                  >
-                    <video
-                      src={image.signedUrl}
-                      aria-label={image.fileName}
-                      draggable={false}
-                      controls={false}
-                      playsInline
-                      loop
-                      muted
-                      autoPlay={canvasVideoAutoplay}
-                      preload="metadata"
-                      onMouseEnter={handleCanvasVideoMouseEnter}
-                      onMouseLeave={handleCanvasVideoMouseLeave}
-                      onPlay={() =>
-                        updateCanvasVideoPlayingState(image.id, true)
-                      }
-                      onPause={() =>
-                        updateCanvasVideoPlayingState(image.id, false)
-                      }
-                      className="pointer-events-auto block h-auto w-auto"
-                      style={videoSizeStyle}
-                    />
-                    <button
-                      type="button"
-                      aria-label={
-                        isPlaying
-                          ? `Pause ${image.fileName}`
-                          : `Play ${image.fileName}`
-                      }
-                      title={isPlaying ? "Pause" : "Play"}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={toggleCanvasVideoPlayback}
-                      className="absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white shadow-lg transition hover:bg-black/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                    >
-                      {isPlaying ? (
-                        <Pause size={12} fill="currentColor" />
-                      ) : (
-                        <Play size={12} fill="currentColor" />
-                      )}
-                    </button>
-                  </div>
-                ) : (
-                  <NextImage
-                    src={image.signedUrl}
-                    alt={image.fileName}
-                    width={1}
-                    height={1}
-                    unoptimized
-                    draggable={false}
-                    loading="lazy"
-                    decoding="async"
-                    className="pointer-events-none block h-auto w-auto bg-zinc-200/80 object-contain dark:bg-zinc-800/80"
-                    style={imageSizeStyle}
-                  />
-                )}
-
-                {activeTool === "Select" &&
-                  isSelected &&
-                  CANVAS_RESIZE_HANDLES.map((handle) => (
-                    <button
-                      key={handle.id}
-                      type="button"
-                      aria-label={`Resize image from ${handle.id}`}
-                      data-canvas-resize-handle={handle.id}
-                      className={`pointer-events-auto absolute z-10 rounded-[1px] border border-white bg-sky-500 p-0 shadow-sm ${handle.position}`}
-                      style={{
-                        cursor: handle.cursor,
-                        width: 8 / canvasZoom,
-                        height: 8 / canvasZoom,
-                        borderWidth: 1 / canvasZoom,
-                      }}
-                    />
-                  ))}
-
-                <span
-                  className="pointer-events-none absolute hidden left-0 top-full mt-1 hidden truncate text-[11px] font-semibold text-black/60 dark:text-zinc-300"
-                  style={{ maxWidth: image.width ?? "min(80vw, 32rem)" }}
-                >
-                  {image.fileName}
-                </span>
-              </div>
-            );
-          })}
-          {frameDrawPreview && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 border-2 border-dashed border-sky-500 bg-sky-500/5"
-              style={{
-                left: `calc(50% + ${frameDrawPreview.x}px)`,
-                top: `calc(50% + ${frameDrawPreview.y}px)`,
-                width: frameDrawPreview.width,
-                height: frameDrawPreview.height,
-              }}
-            />
-          )}
+          <CanvasItems
+            activeTool={activeTool}
+            canvasImages={canvasImages}
+            canvasItemClipPaths={canvasItemClipPaths}
+            canvasItemZIndex={canvasItemZIndex}
+            canvasShapes={canvasShapes}
+            canvasVideoAutoplay={canvasVideoAutoplay}
+            canvasZoom={canvasZoom}
+            frameDrawPreview={frameDrawPreview}
+            movingCanvasItem={movingCanvasItem}
+            playingCanvasVideoIds={playingCanvasVideoIds}
+            selectedCanvasItem={selectedCanvasItem}
+            onImageDetails={setImageDetails}
+            onVideoMouseEnter={handleCanvasVideoMouseEnter}
+            onVideoMouseLeave={handleCanvasVideoMouseLeave}
+            onVideoPlaybackToggle={toggleCanvasVideoPlayback}
+            onVideoPlayingStateChange={updateCanvasVideoPlayingState}
+          />
         </div>
         {isDraggingFiles && (
           <div
@@ -6607,187 +4709,41 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           );
         })}
         {canvasContextMenu && (
-          <div
-            ref={canvasContextMenuRef}
-            data-canvas-context-menu
-            role="menu"
-            aria-label="Canvas context menu"
-            onClick={(event) => event.stopPropagation()}
-            onContextMenu={(event) => event.preventDefault()}
-            className="absolute z-50 w-36 rounded-lg border border-black/10 bg-white p-1 text-black shadow-xl"
-            style={{
-              left: canvasContextMenu.left,
-              top: canvasContextMenu.top,
-            }}
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void handleCanvasContextPaste()}
-              autoFocus
-              className="flex h-7 w-full items-center justify-between rounded-md px-2 text-left text-xs font-semibold transition-colors hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"
-            >
-              <span>Paste</span>
-              <span className="text-xs flex gap-1 items-center font-semibold mute">
-                <Command size={12} className="stroke-[3px]" /> V
-              </span>
-            </button>
-          </div>
+          <CanvasContextMenuPanel
+            menu={canvasContextMenu}
+            menuRef={canvasContextMenuRef}
+            onPaste={() => void handleCanvasContextPaste()}
+          />
         )}
       </div>
 
-      {(canvasError ||
-        isUploadingImages ||
-        isImportingLink ||
-        isCheckingCanvasDuplicates ||
-        canvasDuplicateWarning ||
-        showCanvasTabWarning) &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className={`absolute left-1/2 top-14 z-40 flex max-w-[30vw] -translate-x-1/2 items-center gap-2 rounded-xl border px-2 py-2 text-xs font-semibold shadow-lg ${
-              showCanvasTabWarning || canvasDuplicateWarning
-                ? "border-amber-300 bg-amber-50 text-amber-950"
-                : "border-black/10 bg-white text-black"
-            }`}
-          >
-            {canvasError ? (
-              <p role="alert" className="break-words">
-                {canvasError}
-              </p>
-            ) : isUploadingImages ||
-              isImportingLink ||
-              isCheckingCanvasDuplicates ? (
-              <div role="status" className="flex items-center gap-1">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  height="16px"
-                  width="16px"
-                  fill="#999"
-                  className="animate-spin"
-                >
-                  <path d="M8.13,21.21Q6.3,20.43 4.94,19.06Q3.58,17.7 2.79,15.88T2,11.99T2.79,8.11T4.94,4.94T8.13,2.79T12,2q0.43,0 0.71,0.29T13,3q0,0.42-0.29,0.71T12,4Q8.68,4 6.34,6.34T4,12t2.34,5.66T12,20t5.66-2.34T20,12q0-0.43 0.29-0.71T21,11q0.43 0 0.71,0.29T22,12q0,2.05-0.79,3.88t-2.15,3.19t-3.17,2.15T12.01,22T8.13,21.21Z" />
-                </svg>
-                <span>
-                  {isCheckingCanvasDuplicates
-                    ? "Checking for duplicates..."
-                    : isImportingLink
-                      ? "Importing media..."
-                      : "Uploading images..."}
-                </span>
-              </div>
-            ) : null}
-            {showCanvasTabWarning && (
-              <p role="status" className="break-words">
-                Open elsewhere. Edits may conflict.
-              </p>
-            )}
-            {canvasDuplicateWarning && (
-              <p role="status" className="break-words">
-                {canvasDuplicateWarning}
-              </p>
-            )}
-            {(canvasError ||
-              showCanvasTabWarning ||
-              canvasDuplicateWarning) && (
-              <button
-                ref={canvasMessageDismissRef}
-                type="button"
-                aria-label="Dismiss canvas message"
-                className="w-4 bg-[#D9D9D9] h-4 flex items-center justify-center rounded-sm mute"
-                onClick={() => {
-                  if (canvasError) {
-                    setCanvasError(null);
-                  }
-                  if (canvasDuplicateWarning) setCanvasDuplicateWarning(null);
-                  if (showCanvasTabWarning) {
-                    setIsCanvasTabWarningDismissed(true);
-                  }
-                }}
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>,
-          document.body,
-        )}
-      {(activeCanvasImport || canvasImportJobs.length > 0) && (
-        <section
-          aria-label="Canvas import queue"
-          className="absolute right-2 top-14 opacity-0 z-40 w-fit rounded-xl border border-black/10 bg-white text-xs text-black shadow-xl"
-        >
-          <button
-            type="button"
-            aria-expanded={isImportQueueOpen}
-            onClick={() => setIsImportQueueOpen((open) => !open)}
-            className="flex h-9 w-full items-center justify-between gap-2 rounded-xl px-3 text-left font-semibold hover:bg-black/5"
-          >
-            <span className="rounded-full bg-black/10 px-2 py-0.5">
-              {importQueueCount}
-              {canvasImportJobs.some((job) => job.status === "failed") &&
-                ` · ${canvasImportJobs.filter((job) => job.status === "failed").length} failed`}
-            </span>
-          </button>
-          {isImportQueueOpen && (
-            <ul
-              id="canvas-import-queue-list"
-              className="max-h-64 space-y-1 hidden overflow-y-auto border-t border-black/10 p-2"
-            >
-              {activeCanvasImport && (
-                <li
-                  role="status"
-                  className="flex items-center justify-between gap-2 rounded-lg bg-black/5 px-2 py-2"
-                >
-                  <span className="min-w-0 truncate">
-                    Importing {activeCanvasImport.label}
-                  </span>
-                  <span className="shrink-0 text-black/50">Active</span>
-                </li>
-              )}
-              {canvasImportJobs.map((job) => (
-                <li
-                  key={job.id}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-black/5 px-2 py-2"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate">{job.label}</span>
-                    <span
-                      className={
-                        job.status === "failed"
-                          ? "text-red-600"
-                          : "text-black/50"
-                      }
-                    >
-                      {job.status === "failed" ? job.error : "Queued"}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 gap-1">
-                    {job.status === "failed" && (
-                      <button
-                        type="button"
-                        aria-label={`Retry ${job.label}`}
-                        onClick={() => retryCanvasImport(job.id)}
-                        className="rounded px-1.5 py-1 font-semibold hover:bg-black/10"
-                      >
-                        Retry
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${job.label} from import queue`}
-                      onClick={() => removeCanvasImport(job.id)}
-                      className="rounded px-1.5 py-1 font-semibold hover:bg-black/10"
-                    >
-                      Remove
-                    </button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+      <CanvasStatusBanner
+        canvasError={canvasError}
+        isUploadingImages={isUploadingImages}
+        isImportingLink={isImportingLink}
+        isCheckingCanvasDuplicates={isCheckingCanvasDuplicates}
+        canvasDuplicateWarning={canvasDuplicateWarning}
+        showCanvasTabWarning={showCanvasTabWarning}
+        dismissRef={canvasMessageDismissRef}
+        onDismiss={() => {
+          if (canvasError) {
+            setCanvasError(null);
+          }
+          if (canvasDuplicateWarning) setCanvasDuplicateWarning(null);
+          if (showCanvasTabWarning) {
+            setIsCanvasTabWarningDismissed(true);
+          }
+        }}
+      />
+      <CanvasImportQueue
+        activeCanvasImport={activeCanvasImport}
+        canvasImportJobs={canvasImportJobs}
+        importQueueCount={importQueueCount}
+        isImportQueueOpen={isImportQueueOpen}
+        onToggleOpen={() => setIsImportQueueOpen((open) => !open)}
+        onRetry={retryCanvasImport}
+        onRemove={removeCanvasImport}
+      />
       {!hasCanvasContent && (
         <div
           aria-hidden="true"
@@ -6806,491 +4762,78 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           </div>
         </div>
       )}
-      <div
-        ref={menuRef}
-        className={`absolute ${
-          canvasRulersVisible ? "right-4 top-3.5" : "right-2 top-2"
-        } z-20 h-10 w-fit flex gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white`}
-      >
-        <button
-          aria-label={menuOpen ? "Close menu" : "Open menu"}
-          aria-expanded={menuOpen}
-          aria-controls="canvas-settings-sidebar"
-          className={`${buttonControls}  z-10`}
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          <IoMenuOutline size={20} className={iconClass} />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Reserved button"
-          title="Coming soon"
-          disabled
-          className={`${buttonControls} absolute hidden right-[2.4rem] top-0.5 z-10`}
-        />
-      </div>
-      <aside
-        id="canvas-settings-sidebar"
-        aria-hidden={!menuOpen}
-        inert={!menuOpen}
-        className={`pointer-events-none absolute bottom-15 right-0 top-15 z-[1] flex w-80 ${
-          canvasRulersVisible ? "pr-4" : "pr-2"
-        } text-white transition-[translate,padding] duration-300 ease-out ${
-          menuOpen ? "translate-x-0" : "translate-x-full"
-        }`}
-      >
-        <div className="pointer-events-auto flex h-fit w-full flex-col overflow-y-auto rounded-xl bg-[#333333] p-1">
-          <div className="flex h-full w-full flex-col gap-2 p-1">
-            <div className="flex w-full flex-col gap-1 text-sm font-medium">
-              <div>
-                <p className="mb-2 px-2 text-xs font-semibold leading-tight text-white/70">
-                  Canvas Settings
-                </p>
-
-                <div className="flex min-h-10 flex-col gap-1 rounded-xl bg-white/5 p-2">
-                  <button
-                    type="button"
-                    aria-pressed={canvasGridVisible}
-                    onClick={() => updateCanvasGridVisible(!canvasGridVisible)}
-                    className={`w-full rounded-md capitalize px-2 py-2 text-left text-xs font-semibold transition ${
-                      canvasGridVisible
-                        ? "bg-white/20 text-white"
-                        : "bg-white/10 text-white/70 hover:text-white"
-                    }`}
-                  >
-                    {canvasGridVisible ? "Hide grid" : "Show grid"}
-                  </button>
-                  <div
-                    role="group"
-                    aria-label="Grid opacity"
-                    className="flex gap-1"
-                  >
-                    {[25, 50, 75, 100].map((opacity) => (
-                      <button
-                        key={opacity}
-                        type="button"
-                        aria-pressed={canvasGridOpacity === opacity}
-                        onClick={() => updateCanvasGridOpacity(opacity)}
-                        className={`w-full rounded-sm px-2 py-1  text-xs font-semibold transition ${
-                          canvasGridOpacity === opacity
-                            ? "bg-white text-[#333]"
-                            : "bg-white/10 text-white/70 hover:text-white"
-                        }`}
-                      >
-                        {opacity}%
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    aria-pressed={snapToGrid}
-                    onClick={() => updateSnapToGrid(!snapToGrid)}
-                    className={`w-full rounded-md px-2 py-2 text-left text-xs font-semibold transition ${
-                      snapToGrid
-                        ? "bg-white/20 text-white"
-                        : "bg-white/10 text-white/70 hover:text-white"
-                    }`}
-                  >
-                    <span className="flex items-center justify-between">
-                      <span>Snap to grid</span>
-                      <span>{snapToGrid ? "On" : "Off"}</span>
-                    </span>
-                  </button>
-                </div>
-                <p className="mt-2 px-2 text-xs font-semibold leading-tight text-white/70">
-                  Ruler
-                </p>
-                <div className="flex mt-2 min-h-10 flex-col gap-1 rounded-xl bg-white/5 p-2">
-                  <button
-                    type="button"
-                    aria-pressed={canvasRulersVisible}
-                    onClick={() =>
-                      updateCanvasRulersVisible(!canvasRulersVisible)
-                    }
-                    className={`w-full rounded-md px-2 py-2 text-left text-xs font-semibold transition ${
-                      canvasRulersVisible
-                        ? "bg-white/20 text-white"
-                        : "bg-white/10 text-white/70 hover:text-white"
-                    }`}
-                  >
-                    <span className="flex items-center justify-between">
-                      <span>Canvas rulers</span>
-                      <span>{canvasRulersVisible ? "On" : "Off"}</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={canvasRulerLabelsVisible}
-                    onClick={() =>
-                      updateCanvasRulerLabelsVisible(!canvasRulerLabelsVisible)
-                    }
-                    className={`w-full rounded-md px-2 py-2 text-left text-xs font-semibold transition ${
-                      canvasRulerLabelsVisible
-                        ? "bg-white/20 text-white"
-                        : "bg-white/10 text-white/70 hover:text-white"
-                    }`}
-                  >
-                    <span className="flex items-center justify-between">
-                      <span>Ruler labels</span>
-                      <span>{canvasRulerLabelsVisible ? "On" : "Off"}</span>
-                    </span>
-                  </button>
-                </div>
-                <p className="mt-2 px-2 text-xs font-semibold leading-tight text-white/70">
-                  Videos
-                </p>
-                <div className="flex mt-2 min-h-10 flex-col gap-1 rounded-xl bg-white/5 p-2">
-                  <button
-                    type="button"
-                    aria-pressed={canvasVideoAutoplay}
-                    onClick={toggleCanvasVideoAutoplay}
-                    className={`w-full rounded-md px-2 py-2 text-left text-xs font-semibold transition ${
-                      canvasVideoAutoplay
-                        ? "bg-white/20 text-white"
-                        : "bg-white/10 text-white/70 hover:text-white"
-                    }`}
-                  >
-                    <span className="flex items-center justify-between">
-                      <span>Video autoplay</span>
-                      <span>{canvasVideoAutoplay ? "On" : "Off"}</span>
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>{" "}
-          </div>
-        </div>
-      </aside>
-
-      <div
-        ref={toolbarRef}
-        className={`${panelClass} ${
-          canvasRulersVisible ? "bottom-4" : "bottom-2"
-        } left-1/2 -translate-x-1/2 flex-col-reverse justify-start transition-[height,bottom] duration-300 ease-out ${
-          shapePickerOpen ? "h-20" : commandMenuOpen ? "" : "h-10"
-        }`}
-        style={
-          commandMenuOpen
-            ? { height: `min(${commands.length * 40 + 40}px, 35dvh)` }
-            : undefined
+      <CanvasSettingsSidebar
+        menuRef={menuRef}
+        menuOpen={menuOpen}
+        canvasRulersVisible={canvasRulersVisible}
+        canvasGridVisible={canvasGridVisible}
+        canvasGridOpacity={canvasGridOpacity}
+        snapToGrid={snapToGrid}
+        canvasRulerLabelsVisible={canvasRulerLabelsVisible}
+        canvasVideoAutoplay={canvasVideoAutoplay}
+        onToggleMenu={() => setMenuOpen((open) => !open)}
+        onToggleGridVisible={() => updateCanvasGridVisible(!canvasGridVisible)}
+        onGridOpacityChange={updateCanvasGridOpacity}
+        onToggleSnapToGrid={() => updateSnapToGrid(!snapToGrid)}
+        onToggleRulersVisible={() =>
+          updateCanvasRulersVisible(!canvasRulersVisible)
         }
-      >
-        <input
-          ref={imageInputRef}
-          type="file"
-          accept={Object.keys(CANVAS_IMAGE_EXTENSIONS).join(",")}
-          multiple
-          aria-label="Choose image files"
-          className="hidden"
-          onChange={handleImageInputChange}
-        />
-        <div className="flex items-center justify-center gap-1">
-          {tools.map(({ label, icon }) =>
-            label === "Shape" ? (
-              <button
-                key={label}
-                aria-label="Shape"
-                aria-haspopup="menu"
-                aria-expanded={shapePickerOpen}
-                className={`${buttonClass} ${activeTool === "Shape" ? "bg-white/20" : ""}`}
-                onClick={() => {
-                  setActiveTool("Shape");
-                  setShapePickerOpen((open) => !open);
-                  setCommandMenuOpen(false);
-                }}
-              >
-                {icon}
-              </button>
-            ) : label === "Link" ? (
-              <button
-                key={label}
-                type="button"
-                aria-label="Add a link card or image"
-                title={
-                  !isProjectId(projectId)
-                    ? "Open a project to add links or images"
-                    : "Add a link card or import an image"
-                }
-                disabled={!isProjectId(projectId)}
-                className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-40`}
-                onClick={() => {
-                  setActiveTool("Select");
-                  setShapePickerOpen(false);
-                  setCommandMenuOpen(false);
-                  setLinkImportUrl("");
-                  setLinkImportError(null);
-                  setIsLinkImportOpen(true);
-                }}
-              >
-                {icon}
-              </button>
-            ) : label === "Image" ? (
-              <button
-                key={label}
-                type="button"
-                aria-label="Add images"
-                title={
-                  !isProjectId(projectId)
-                    ? "Open a project to upload images"
-                    : "Add images to the import queue"
-                }
-                disabled={!isProjectId(projectId)}
-                className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-40`}
-                onClick={() => {
-                  setActiveTool("Select");
-                  setShapePickerOpen(false);
-                  setCommandMenuOpen(false);
-                  imageInputRef.current?.click();
-                }}
-              >
-                {icon}
-              </button>
-            ) : label === "Command" ? (
-              <button
-                key={label}
-                aria-label="Command"
-                aria-haspopup="menu"
-                aria-expanded={commandMenuOpen}
-                className={`${buttonClass} ${commandMenuOpen ? "bg-white/20" : ""}`}
-                onClick={() => {
-                  setCommandMenuOpen((open) => !open);
-                  setShapePickerOpen(false);
-                }}
-              >
-                {icon}
-              </button>
-            ) : (
-              <button
-                key={label}
-                aria-label={label}
-                className={`${buttonClass} ${activeTool === label ? "bg-white/20" : ""}`}
-                onClick={() => {
-                  setActiveTool(label);
-                  setShapePickerOpen(false);
-                  setCommandMenuOpen(false);
-                }}
-              >
-                {icon}
-              </button>
-            ),
-          )}
-        </div>
-        {(shapePickerOpen || commandMenuOpen) && (
-          <div
-            role="menu"
-            aria-label={shapePickerOpen ? "Choose a shape" : "Commands"}
-            className={
-              commandMenuOpen
-                ? "grid w-full min-h-0 max-h-[calc(30dvh)] grid-cols-1 gap-1 overflow-y-auto overscroll-contain touch-pan-y"
-                : "flex items-center justify-center gap-1"
-            }
-          >
-            {shapePickerOpen
-              ? shapes.map((shape) => (
-                  <button
-                    key={shape.label}
-                    role="menuitemradio"
-                    aria-label={shape.label}
-                    aria-checked={selectedShape === shape.label}
-                    className={`${buttonClass2} ${
-                      selectedShape === shape.label ? "bg-white/20" : ""
-                    }`}
-                    onClick={() => {
-                      setSelectedShape(shape.label);
-                      setActiveTool("Shape");
-                      setShapePickerOpen(false);
-                    }}
-                  >
-                    {shape.icon}{" "}
-                    {shape.shortcut && (
-                      <span className="text-white/50 w-5 uppercase">
-                        {" "}
-                        {shape.shortcut}
-                      </span>
-                    )}
-                  </button>
-                ))
-              : commands.map(({ label, shortcut }) => {
-                  const disabled =
-                    (label === "Delete" && !selectedCanvasItem) ||
-                    (label === "Auto arrange" &&
-                      (canvasShapes.length + canvasImages.length < 2 ||
-                        isApplyingCanvasHistory ||
-                        isUploadingImages ||
-                        isImportingLink ||
-                        isSavingImageName ||
-                        isSavingCanvasImagePosition ||
-                        pendingCanvasImageDeletes > 0)) ||
-                    (label === "Bring forward" &&
-                      (selectedCanvasItemOrderIndex < 0 ||
-                        selectedCanvasItemOrderIndex >=
-                          canvasItemOrder.length - 1)) ||
-                    (label === "Send backward" &&
-                      selectedCanvasItemOrderIndex <= 0);
-
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      role="menuitem"
-                      disabled={disabled}
-                      className="flex h-8 w-full items-center justify-between gap-3 whitespace-nowrap rounded-lg px-3 text-[11px] font-semibold capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-                      onClick={() => {
-                        if (label === "Delete") {
-                          setCommandMenuOpen(false);
-                          deleteSelectedCanvasItem();
-                          return;
-                        }
-                        if (label === "Auto arrange") {
-                          runAutoArrangeCommand();
-                          return;
-                        }
-                        if (
-                          label === "Bring forward" ||
-                          label === "Send backward"
-                        ) {
-                          setCommandMenuOpen(false);
-                          canvasRef.current?.focus({ preventScroll: true });
-                          moveSelectedCanvasItem(
-                            label === "Bring forward" ? 1 : -1,
-                          );
-                        }
-                      }}
-                    >
-                      <span className="font-mono uppercase">{label}</span>
-                      {shortcut && (
-                        <span className="text-white/50 ">{shortcut}</span>
-                      )}
-                    </button>
-                  );
-                })}
-          </div>
-        )}
-      </div>
-
-      <div
-        ref={zoomPanelRef}
-        className={`absolute ${
-          canvasRulersVisible ? "bottom-4 right-4" : "bottom-2 right-2"
-        } flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[width,height,bottom,right] duration-300 ease-out`}
-        style={
-          zoomCollapsedSize
-            ? {
-                width: zoomMenuOpen ? 192 : zoomCollapsedSize.width,
-                height: zoomMenuOpen ? 192 : zoomCollapsedSize.height,
-              }
-            : undefined
+        onToggleRulerLabelsVisible={() =>
+          updateCanvasRulerLabelsVisible(!canvasRulerLabelsVisible)
         }
-      >
-        <div
-          className={`flex items-center gap-1 ${
-            zoomCollapsedSize ? "absolute bottom-0.5 right-0.5" : ""
-          }`}
-        >
-          <button
-            type="button"
-            aria-label="Zoom out"
-            title="Zoom out (⌘ -)"
-            disabled={canvasZoom <= MIN_CANVAS_ZOOM}
-            className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
-            onClick={() => changeCanvasZoom(-1)}
-          >
-            <ZoomOut size={20} className={iconClass} />
-          </button>
+        onToggleVideoAutoplay={toggleCanvasVideoAutoplay}
+      />
 
-          <button
-            type="button"
-            aria-label="Zoom options"
-            aria-haspopup="menu"
-            aria-expanded={zoomMenuOpen}
-            className="min-w-10 cursor-pointer rounded-lg p-1 text-xs font-bold uppercase hover:bg-white/10"
-            onClick={() => setZoomMenuOpen((open) => !open)}
-          >
-            {Math.round(canvasZoom * 100)}
-          </button>
-          <button
-            type="button"
-            aria-label="Zoom in"
-            title="Zoom in (⌘ +)"
-            disabled={canvasZoom >= MAX_CANVAS_ZOOM}
-            className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
-            onClick={() => changeCanvasZoom(1)}
-          >
-            <ZoomIn size={20} className={iconClass} />
-          </button>
-        </div>
-        {zoomMenuOpen && (
-          <div
-            role="menu"
-            aria-label="Zoom options"
-            className="absolute inset-x-1 top-1 flex flex-col "
-          >
-            <button
-              type="button"
-              role="menuitem"
-              disabled={canvasShapes.length === 0 && canvasImages.length === 0}
-              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-              onClick={() => {
-                centerCanvasContent();
-                setZoomMenuOpen(false);
-              }}
-            >
-              <LocateFixed size={14} aria-hidden="true" />
-              <span>Center canvas</span>
-              <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex gap-2 text-white/50">
-                Shift + C
-              </kbd>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10"
-              onClick={() => {
-                setCanvasPan(0, 0, true);
-                setZoomMenuOpen(false);
-              }}
-            >
-              <Crosshair size={14} aria-hidden="true" />
-              <span>Center on origin</span>
-              <kbd className="ml-auto text-[10px] font-sans text-white/50">
-                (0, 0)
-              </kbd>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10"
-              onClick={() => {
-                updateCanvasZoom(1, true);
-                setZoomMenuOpen(false);
-              }}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>Zoom to 100%</span>
-              <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex  text-white/50">
-                <Command size={10} />+ 0
-              </kbd>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              disabled={canvasShapes.length === 0 && canvasImages.length === 0}
-              className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-              onClick={() => {
-                fitCanvasContent();
-                setZoomMenuOpen(false);
-              }}
-            >
-              <Scan size={14} aria-hidden="true" />
-              <span>Zoom to fit</span>
-              <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex gap-2 text-white/50">
-                Shift + 1
-              </kbd>
-            </button>
-          </div>
-        )}
-      </div>
+      <CanvasToolbar
+        toolbarRef={toolbarRef}
+        imageInputRef={imageInputRef}
+        canvasRef={canvasRef}
+        canvasRulersVisible={canvasRulersVisible}
+        shapePickerOpen={shapePickerOpen}
+        commandMenuOpen={commandMenuOpen}
+        activeTool={activeTool}
+        selectedShape={selectedShape}
+        projectId={projectId}
+        selectedCanvasItem={selectedCanvasItem}
+        selectedCanvasItemOrderIndex={selectedCanvasItemOrderIndex}
+        canvasItemOrderLength={canvasItemOrder.length}
+        canvasShapeCount={canvasShapes.length}
+        canvasImageCount={canvasImages.length}
+        isApplyingCanvasHistory={isApplyingCanvasHistory}
+        isUploadingImages={isUploadingImages}
+        isImportingLink={isImportingLink}
+        isSavingImageName={isSavingImageName}
+        isSavingCanvasImagePosition={isSavingCanvasImagePosition}
+        pendingCanvasImageDeletes={pendingCanvasImageDeletes}
+        onImageInputChange={handleImageInputChange}
+        setActiveTool={setActiveTool}
+        setShapePickerOpen={setShapePickerOpen}
+        setCommandMenuOpen={setCommandMenuOpen}
+        setSelectedShape={setSelectedShape}
+        setLinkImportUrl={setLinkImportUrl}
+        setLinkImportError={setLinkImportError}
+        setIsLinkImportOpen={setIsLinkImportOpen}
+        onDeleteSelected={deleteSelectedCanvasItem}
+        onAutoArrange={runAutoArrangeCommand}
+        onMoveSelected={moveSelectedCanvasItem}
+      />
+
+      <CanvasZoomPanel
+        zoomPanelRef={zoomPanelRef}
+        canvasRulersVisible={canvasRulersVisible}
+        zoomMenuOpen={zoomMenuOpen}
+        zoomCollapsedSize={zoomCollapsedSize}
+        canvasZoom={canvasZoom}
+        hasCanvasItems={canvasShapes.length > 0 || canvasImages.length > 0}
+        onZoomOut={() => changeCanvasZoom(-1)}
+        onZoomIn={() => changeCanvasZoom(1)}
+        onToggleZoomMenu={() => setZoomMenuOpen((open) => !open)}
+        onCenterCanvas={centerCanvasContent}
+        onCenterOrigin={() => setCanvasPan(0, 0, true)}
+        onZoomToHundred={() => updateCanvasZoom(1, true)}
+        onZoomToFit={fitCanvasContent}
+        setZoomMenuOpen={setZoomMenuOpen}
+      />
 
       <Sidebar
         isOpen={sidebarOpen}
@@ -7454,253 +4997,48 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           rulersVisible={canvasRulersVisible}
         />
       </Suspense>
-      {isLinkImportOpen && (
-        <AnimatedModal
-          onClose={() => {
-            setIsLinkImportOpen(false);
-            setLinkImportError(null);
-          }}
-        >
-          {(requestClose, isClosing) => (
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="canvas-link-import-title"
-              className="modal-dialog w-full max-w-80 rounded-2xl border border-black/10 bg-white p-3 text-xs font-medium text-black shadow-xl"
-            >
-              <form onSubmit={handleCanvasLinkSubmit}>
-                <h2
-                  id="canvas-link-import-title"
-                  className="mb-2 px-2 text-xs font-semibold leading-tight"
-                >
-                  Add a link card or media
-                </h2>
-
-                <input
-                  autoFocus
-                  id="canvas-link-import-url"
-                  type="url"
-                  inputMode="url"
-                  placeholder="https://www.behance.net/gallery/..."
-                  value={linkImportUrl}
-                  required
-                  disabled={isClosing}
-                  onChange={(event) => {
-                    setLinkImportUrl(event.target.value);
-                    setLinkImportError(null);
-                  }}
-                  className="mt-1 h-8 w-full rounded-md bg-black/10 px-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-black/15 disabled:opacity-50"
-                />
-                <p className=" pt-2 font-semibold text-[10px]  text-black/50">
-                  Paste Pinterest, Instagram, Behance, X, and other supported
-                  pages to import the largest media. For Dribbble, Unsplash,
-                  ArtStation, and Are.na, drag the picture itself onto the
-                  canvas.
-                </p>
-                {linkImportError && (
-                  <p
-                    role="alert"
-                    className="px-2 pt-2 text-[10px] text-red-600"
-                  >
-                    {linkImportError}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  disabled={isClosing || !linkImportUrl.trim()}
-                  onClick={() => void handleLinkImageImport()}
-                  className="mt-3 h-8 w-full rounded border border-black/10 bg-white px-2 text-xs font-semibold text-black hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Add to import queue
-                </button>
-                <div className="mt-2 flex w-full justify-between gap-1 pt-1">
-                  <button
-                    type="button"
-                    disabled={isClosing}
-                    onClick={requestClose}
-                    className="h-7 w-full rounded bg-black/10 px-2 text-xs font-semibold text-black/60 hover:bg-black/20 hover:text-black disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={
-                      isUploadingImages ||
-                      isImportingLink ||
-                      isClosing ||
-                      !linkImportUrl.trim()
-                    }
-                    className="h-7 w-full rounded bg-black px-2 text-xs font-semibold text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Add link card
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
-        </AnimatedModal>
-      )}
-      {imageDetails && (
-        <AnimatedModal
-          closeDisabled={isSavingImageName}
-          onClose={() => {
-            setImageDetails(null);
-            setIsEditingImageName(false);
-            setImageNameError(null);
-          }}
-        >
-          {(requestClose, isClosing) => (
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby={
-                isEditingImageName
-                  ? `canvas-image-rename-title-${imageDetails.id}`
-                  : `canvas-image-details-title-${imageDetails.id}`
-              }
-              className="modal-dialog max-h-[85vh] w-full max-w-72 overflow-y-auto rounded-2xl border border-black/10 bg-white p-2 text-xs font-medium text-black shadow-xl"
-            >
-              {isEditingImageName ? (
-                <form
-                  onSubmit={(event) =>
-                    void updateCanvasImageName(event, imageDetails)
-                  }
-                >
-                  <h2
-                    id={`canvas-image-rename-title-${imageDetails.id}`}
-                    className="my-2 px-2 text-xs font-semibold leading-tight"
-                  >
-                    Update image name
-                  </h2>
-                  <label
-                    htmlFor={`canvas-image-name-input-${imageDetails.id}`}
-                    className="px-2 text-xs font-semibold"
-                  >
-                    Image name
-                  </label>
-                  <input
-                    autoFocus
-                    id={`canvas-image-name-input-${imageDetails.id}`}
-                    type="text"
-                    value={imageNameDraft}
-                    maxLength={255}
-                    required
-                    disabled={isSavingImageName || isClosing}
-                    onChange={(event) => {
-                      setImageNameDraft(event.target.value);
-                      setImageNameError(null);
-                    }}
-                    className="mt-1 h-8 w-full rounded-md bg-black/10 px-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-black/15 disabled:opacity-50"
-                  />
-                  {imageNameError && (
-                    <p
-                      role="alert"
-                      className="px-2 pt-2 text-[10px] text-red-600"
-                    >
-                      {imageNameError}
-                    </p>
-                  )}
-                  <div className="mt-2 flex w-full justify-between gap-1 pt-2">
-                    <button
-                      type="button"
-                      disabled={isSavingImageName || isClosing}
-                      onClick={() => {
-                        setIsEditingImageName(false);
-                        setImageNameError(null);
-                      }}
-                      className="h-7 w-full rounded bg-black/10 px-2 text-xs font-semibold text-black/60 hover:bg-black/20 hover:text-black disabled:opacity-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={
-                        isSavingImageName ||
-                        isClosing ||
-                        !imageNameDraft.trim() ||
-                        imageNameDraft.trim() === imageDetails.fileName
-                      }
-                      className="h-7 w-full rounded bg-black px-2 text-xs font-semibold text-white hover:bg-black/80 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isSavingImageName ? "Saving..." : "Save"}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <>
-                  <h2
-                    id={`canvas-image-details-title-${imageDetails.id}`}
-                    className="my-2 px-2 text-xs font-semibold leading-tight"
-                  >
-                    Image details
-                  </h2>
-                  <dl className="grid gap-1 px-2 py-1 font-semibold">
-                    <div className="flex flex-col items-start gap-">
-                      <dt className="shrink-0 text-black">File name</dt>
-                      <dd className="break-all">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setImageNameDraft(imageDetails.fileName);
-                            setImageNameError(null);
-                            setIsEditingImageName(true);
-                          }}
-                          className="cursor-pointer text-left mute font-semibold underline decoration-dotted underline-offset-2 hover:text-black/60"
-                        >
-                          {imageDetails.fileName}
-                        </button>
-                      </dd>
-                    </div>
-                    <div className="flex flex-col items-start gap-1">
-                      <dt className="shrink-0 text-black">Source</dt>
-                      <dd className="break-all font-semibold">
-                        {imageDetails.sourceUrl ? (
-                          <a
-                            href={imageDetails.sourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline decoration-dotted underline-offset-2 hover:text-black/60"
-                          >
-                            {imageDetails.sourceUrl}
-                          </a>
-                        ) : (
-                          <span className="mute">Local upload</span>
-                        )}
-                      </dd>
-                    </div>
-                    {[
-                      [
-                        "Date created",
-                        formatCanvasImageDate(imageDetails.createdAt),
-                      ],
-                    ].map(([label, value]) => (
-                      <div
-                        key={label}
-                        className="flex flex-col items-start gap-1"
-                      >
-                        <dt className="shrink-0 text-black">{label}</dt>
-                        <dd className="break-all mute font-semibold">
-                          {value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                  <div className="mt-2 flex w-full justify-end pt-2">
-                    <button
-                      type="button"
-                      onClick={requestClose}
-                      disabled={isClosing}
-                      className="h-7 w-full rounded bg-black/10 px-2 text-xs font-semibold text-black/60 hover:bg-black/20 hover:text-black disabled:opacity-50"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
-        </AnimatedModal>
-      )}
+      <CanvasModals
+        isLinkImportOpen={isLinkImportOpen}
+        linkImportUrl={linkImportUrl}
+        linkImportError={linkImportError}
+        isUploadingImages={isUploadingImages}
+        isImportingLink={isImportingLink}
+        isSavingImageName={isSavingImageName}
+        isEditingImageName={isEditingImageName}
+        imageNameDraft={imageNameDraft}
+        imageNameError={imageNameError}
+        imageDetails={imageDetails}
+        onCloseLinkImport={() => {
+          setIsLinkImportOpen(false);
+          setLinkImportError(null);
+        }}
+        onLinkImportUrlChange={(value) => {
+          setLinkImportUrl(value);
+          setLinkImportError(null);
+        }}
+        onLinkSubmit={handleCanvasLinkSubmit}
+        onQueueLinkImport={handleLinkImageImport}
+        onCloseImageDetails={() => {
+          setImageDetails(null);
+          setIsEditingImageName(false);
+          setImageNameError(null);
+        }}
+        onSubmitImageName={updateCanvasImageName}
+        onImageNameDraftChange={(value) => {
+          setImageNameDraft(value);
+          setImageNameError(null);
+        }}
+        onCancelImageNameEdit={() => {
+          setIsEditingImageName(false);
+          setImageNameError(null);
+        }}
+        onBeginImageNameEdit={() => {
+          if (!imageDetails) return;
+          setImageNameDraft(imageDetails.fileName);
+          setImageNameError(null);
+          setIsEditingImageName(true);
+        }}
+      />
       <CanvasTabWarning
         projectId={projectId}
         onDuplicateChange={handleCanvasTabDuplicateChange}

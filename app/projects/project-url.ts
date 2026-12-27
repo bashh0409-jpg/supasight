@@ -1,5 +1,4 @@
-const PROJECT_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { UUID_PATTERN as PROJECT_ID_PATTERN } from "@/lib/ids";
 
 function encodeProjectId(projectId: string) {
   if (!PROJECT_ID_PATTERN.test(projectId)) {

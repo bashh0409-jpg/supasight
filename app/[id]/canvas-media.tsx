@@ -12,6 +12,7 @@ import {
 } from "react-icons/si";
 import { AiFillDribbbleCircle } from "react-icons/ai";
 
+import { isUuid } from "../../lib/ids";
 import { isDirectMediaUrl } from "../../lib/media/platforms";
 import {
   CANVAS_IMAGE_EXTENSIONS,
@@ -21,7 +22,12 @@ import {
 } from "../../lib/canvas-media";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
 import { getSupabaseConfig } from "../../lib/supabase/config";
-import { type CanvasShape, type CanvasResizeHandle } from "./canvas-model";
+import {
+  getCanvasImageLastModified,
+  type CanvasImage,
+  type CanvasShape,
+  type CanvasResizeHandle,
+} from "./canvas-model";
 
 export type CanvasImportJobInput =
   | {
@@ -50,12 +56,7 @@ export type CanvasContextMenu = {
 };
 
 export function isProjectId(value: string | null): value is string {
-  return Boolean(
-    value &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-      value,
-    ),
-  );
+  return isUuid(value);
 }
 
 export function isSupportedCanvasImageType(
@@ -732,6 +733,32 @@ export async function downloadCanvasMediaFromR2(
   return response.blob();
 }
 
+export async function ensureCanvasImageSourceFile(
+  image: CanvasImage,
+  projectId: string,
+  missingCopyMessage: string,
+) {
+  if (image.sourceFile) return image.sourceFile;
+  if (!image.storagePath) throw new Error(missingCopyMessage);
+
+  let imageData: Blob;
+  if (image.storageProvider === "r2") {
+    imageData = await downloadCanvasMediaFromR2(projectId, image.storagePath);
+  } else {
+    const { data, error } = await createBrowserSupabaseClient()
+      .storage.from(CANVAS_IMAGE_BUCKET)
+      .download(image.storagePath);
+    if (error) throw error;
+    if (!data) throw new Error(missingCopyMessage);
+    imageData = data;
+  }
+
+  return new File([imageData], image.fileName, {
+    type: image.mimeType ?? "",
+    lastModified: getCanvasImageLastModified(image.createdAt),
+  });
+}
+
 export type StoredCanvasMedia = {
   storagePath: string;
   storageProvider: "supabase" | "r2";
@@ -965,8 +992,6 @@ export function getCanvasStateErrorMessage(error: unknown) {
   return message || "Could not save this canvas. Please try again.";
 }
 
-export const panelClass =
-  "absolute flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white";
 export const CANVAS_RESIZE_HANDLES: {
   id: CanvasResizeHandle;
   cursor: string;
@@ -1019,200 +1044,4 @@ const CANVAS_STATE_MIGRATION =
   "supabase/migrations/20261213112500_project_canvas_state.sql";
 const CANVAS_SAVE_MIGRATION =
   "supabase/migrations/20261214073000_canvas_save_reliability.sql";
-const CANVAS_VIDEO_AUTOPLAY_STORAGE_KEY = "supasight-canvas-video-autoplay";
-const CANVAS_RULERS_STORAGE_KEY = "supasight-canvas-rulers-visible";
-const CANVAS_RULER_LABELS_STORAGE_KEY = "supasight-canvas-ruler-labels-visible";
-const canvasVideoAutoplaySubscribers = new Set<() => void>();
-const canvasRulersVisibleSubscribers = new Set<() => void>();
-const canvasRulerLabelsVisibleSubscribers = new Set<() => void>();
-let canvasVideoAutoplayFallback = true;
-let canvasVideoAutoplayStorageErrorReported = false;
-let canvasRulersStorageErrorReported = false;
-let canvasRulerLabelsStorageErrorReported = false;
-
-function getCanvasRulersStorageKey(projectId: string | null) {
-  return `${CANVAS_RULERS_STORAGE_KEY}:${projectId ?? "local"}`;
-}
-
-function getCanvasRulerLabelsStorageKey(projectId: string | null) {
-  return `${CANVAS_RULER_LABELS_STORAGE_KEY}:${projectId ?? "local"}`;
-}
-
-export function getCanvasVideoAutoplaySnapshot() {
-  if (typeof window === "undefined") return true;
-
-  try {
-    const savedPreference = window.localStorage.getItem(
-      CANVAS_VIDEO_AUTOPLAY_STORAGE_KEY,
-    );
-    return savedPreference === null ? true : savedPreference === "true";
-  } catch (error) {
-    if (!canvasVideoAutoplayStorageErrorReported) {
-      console.error("Could not read the video autoplay preference:", error);
-      canvasVideoAutoplayStorageErrorReported = true;
-    }
-    return canvasVideoAutoplayFallback;
-  }
-}
-
-export function subscribeToCanvasVideoAutoplay(listener: () => void) {
-  canvasVideoAutoplaySubscribers.add(listener);
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === CANVAS_VIDEO_AUTOPLAY_STORAGE_KEY || event.key === null) {
-      listener();
-    }
-  };
-  window.addEventListener("storage", handleStorage);
-
-  return () => {
-    canvasVideoAutoplaySubscribers.delete(listener);
-    window.removeEventListener("storage", handleStorage);
-  };
-}
-
-export function saveCanvasVideoAutoplayPreference(value: boolean) {
-  canvasVideoAutoplayFallback = value;
-  try {
-    window.localStorage.setItem(
-      CANVAS_VIDEO_AUTOPLAY_STORAGE_KEY,
-      String(value),
-    );
-    canvasVideoAutoplayStorageErrorReported = false;
-  } catch (error) {
-    if (!canvasVideoAutoplayStorageErrorReported) {
-      console.error("Could not save the video autoplay preference:", error);
-      canvasVideoAutoplayStorageErrorReported = true;
-    }
-  }
-
-  canvasVideoAutoplaySubscribers.forEach((listener) => listener());
-}
-
-export function getCanvasRulersVisibleSnapshot(projectId: string | null) {
-  if (typeof window === "undefined") return true;
-
-  try {
-    const savedPreference = window.localStorage.getItem(
-      getCanvasRulersStorageKey(projectId),
-    );
-    return savedPreference === null ? true : savedPreference === "true";
-  } catch (error) {
-    if (!canvasRulersStorageErrorReported) {
-      console.error("Could not read the canvas ruler preference:", error);
-      canvasRulersStorageErrorReported = true;
-    }
-    return true;
-  }
-}
-
-export function subscribeToCanvasRulersVisible(
-  projectId: string | null,
-  listener: () => void,
-) {
-  canvasRulersVisibleSubscribers.add(listener);
-  const storageKey = getCanvasRulersStorageKey(projectId);
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === storageKey || event.key === null) listener();
-  };
-  window.addEventListener("storage", handleStorage);
-
-  return () => {
-    canvasRulersVisibleSubscribers.delete(listener);
-    window.removeEventListener("storage", handleStorage);
-  };
-}
-
-export function saveCanvasRulersVisiblePreference(
-  projectId: string | null,
-  visible: boolean,
-) {
-  try {
-    window.localStorage.setItem(
-      getCanvasRulersStorageKey(projectId),
-      String(visible),
-    );
-    canvasRulersStorageErrorReported = false;
-  } catch (error) {
-    if (!canvasRulersStorageErrorReported) {
-      console.error("Could not save the canvas ruler preference:", error);
-      canvasRulersStorageErrorReported = true;
-    }
-  }
-
-  canvasRulersVisibleSubscribers.forEach((listener) => listener());
-}
-
-export function getCanvasRulerLabelsVisibleSnapshot(projectId: string | null) {
-  if (typeof window === "undefined") return true;
-
-  try {
-    const savedPreference = window.localStorage.getItem(
-      getCanvasRulerLabelsStorageKey(projectId),
-    );
-    return savedPreference === null ? true : savedPreference === "true";
-  } catch (error) {
-    if (!canvasRulerLabelsStorageErrorReported) {
-      console.error("Could not read the canvas ruler labels preference:", error);
-      canvasRulerLabelsStorageErrorReported = true;
-    }
-    return true;
-  }
-}
-
-export function subscribeToCanvasRulerLabelsVisible(
-  projectId: string | null,
-  listener: () => void,
-) {
-  canvasRulerLabelsVisibleSubscribers.add(listener);
-  const storageKey = getCanvasRulerLabelsStorageKey(projectId);
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === storageKey || event.key === null) listener();
-  };
-  window.addEventListener("storage", handleStorage);
-
-  return () => {
-    canvasRulerLabelsVisibleSubscribers.delete(listener);
-    window.removeEventListener("storage", handleStorage);
-  };
-}
-
-export function saveCanvasRulerLabelsVisiblePreference(
-  projectId: string | null,
-  visible: boolean,
-) {
-  try {
-    window.localStorage.setItem(
-      getCanvasRulerLabelsStorageKey(projectId),
-      String(visible),
-    );
-    canvasRulerLabelsStorageErrorReported = false;
-  } catch (error) {
-    if (!canvasRulerLabelsStorageErrorReported) {
-      console.error("Could not save the canvas ruler labels preference:", error);
-      canvasRulerLabelsStorageErrorReported = true;
-    }
-  }
-
-  canvasRulerLabelsVisibleSubscribers.forEach((listener) => listener());
-}
-
-export const buttonClass =
-  "flex items-center  cursor-pointer rounded-lg hover:bg-[#555] p-1 w-8 h-8 justify-center hover:bg-";
-export const buttonClass2 =
-  "flex items-center  cursor-pointer text-xs   pr-2 font-semibold gap-1 rounded-lg hover:bg-[#555] p-1 w-fit h-8 justify-center hover:bg-white/20";
-export const buttonControls =
-  "flex items-center  cursor-pointer rounded-lg bg-[#555] p-1 w-8 h-8 justify-center hover:bg-white/30";
-export const commands = [
-  { label: "Auto arrange", shortcut: "⌘ - Shift - K" },
-  { label: "forward", shortcut: "Shift + F" },
-  { label: "backward", shortcut: "Shift + B" },
-  { label: "Copy", shortcut: "⌘  C" },
-  { label: "Paste", shortcut: "⌘  V" },
-  { label: "Delete", shortcut: "⌫" },
-  { label: "Undo", shortcut: "⌘  Z" },
-  { label: "Redo", shortcut: "⌘  Y" },
-  { label: "Square", shortcut: "s" },
-  { label: "circle", shortcut: "o" },
-  { label: "line", shortcut: "l" },
-];
 
