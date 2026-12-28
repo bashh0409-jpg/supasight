@@ -27,6 +27,7 @@ import {
   type CanvasImage,
   type CanvasShape,
   type CanvasResizeHandle,
+  type CanvasSnapshot,
 } from "./canvas-model";
 
 export type CanvasImportJobInput =
@@ -716,19 +717,26 @@ export async function getCanvasMediaReadUrls(
   return urls;
 }
 
-export async function downloadCanvasMediaFromR2(
+export async function downloadStoredCanvasMedia(
   projectId: string,
   storagePath: string,
 ) {
-  const urls = await getCanvasMediaReadUrls(projectId, [storagePath]);
-  const url = urls.get(storagePath);
-  if (!url) throw new Error("Could not prepare the image download.");
-
-  const response = await fetch(url);
+  const response = await fetch("/api/canvas-media", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "download",
+      projectId,
+      storagePath,
+    }),
+  });
   if (!response.ok) {
-    throw new Error(
-      `Could not download the file from Cloudflare R2 (HTTP ${response.status}).`,
-    );
+    const body: unknown = await response.json().catch(() => null);
+    const message =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `Could not read canvas media (HTTP ${response.status}).`;
+    throw new Error(message);
   }
   return response.blob();
 }
@@ -741,22 +749,44 @@ export async function ensureCanvasImageSourceFile(
   if (image.sourceFile) return image.sourceFile;
   if (!image.storagePath) throw new Error(missingCopyMessage);
 
-  let imageData: Blob;
-  if (image.storageProvider === "r2") {
-    imageData = await downloadCanvasMediaFromR2(projectId, image.storagePath);
-  } else {
-    const { data, error } = await createBrowserSupabaseClient()
-      .storage.from(CANVAS_IMAGE_BUCKET)
-      .download(image.storagePath);
-    if (error) throw error;
-    if (!data) throw new Error(missingCopyMessage);
-    imageData = data;
-  }
+  const imageData = await downloadStoredCanvasMedia(
+    projectId,
+    image.storagePath,
+  );
 
   return new File([imageData], image.fileName, {
-    type: image.mimeType ?? "",
+    type: image.mimeType ?? imageData.type,
     lastModified: getCanvasImageLastModified(image.createdAt),
   });
+}
+
+export function retainCanvasCheckpointImageFiles(
+  checkpoints: Map<
+    string,
+    { projectId: string | null; snapshot: CanvasSnapshot }
+  >,
+  images: Iterable<Pick<CanvasImage, "id" | "sourceFile">>,
+) {
+  const sourceFiles = new Map<string, File>();
+  for (const image of images) {
+    if (image.sourceFile) sourceFiles.set(image.id, image.sourceFile);
+  }
+  if (sourceFiles.size === 0 || checkpoints.size === 0) return;
+
+  for (const [checkpointId, checkpoint] of checkpoints) {
+    let changed = false;
+    const nextImages = checkpoint.snapshot.images.map((image) => {
+      const sourceFile = sourceFiles.get(image.id);
+      if (!sourceFile || image.sourceFile) return image;
+      changed = true;
+      return { ...image, sourceFile };
+    });
+    if (!changed) continue;
+    checkpoints.set(checkpointId, {
+      ...checkpoint,
+      snapshot: { ...checkpoint.snapshot, images: nextImages },
+    });
+  }
 }
 
 export type StoredCanvasMedia = {

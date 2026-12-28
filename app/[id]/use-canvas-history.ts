@@ -15,9 +15,11 @@ import {
   CANVAS_IMAGE_BUCKET,
   CANVAS_IMAGE_URL_TTL,
   CANVAS_MEDIA_PARALLEL_TRANSFERS,
+  ensureCanvasImageSourceFile,
   getCanvasImageErrorMessage,
   getCanvasMediaUploads,
   isProjectId,
+  retainCanvasCheckpointImageFiles,
   MAX_CANVAS_HISTORY,
   removeCanvasMediaObjects,
   settleWithConcurrency,
@@ -34,6 +36,9 @@ type UseCanvasHistoryOptions = {
   redoHistoryRef: RefObject<CanvasHistoryEntry[]>;
   applyingCanvasHistoryRef: RefObject<boolean>;
   deletingCanvasImageIdsRef: RefObject<Set<string>>;
+  agentCanvasCheckpointsRef: RefObject<
+    Map<string, { projectId: string | null; snapshot: CanvasSnapshot }>
+  >;
   isUploadingImages: boolean;
   isImportingLink: boolean;
   isSavingImageName: boolean;
@@ -68,6 +73,7 @@ export function useCanvasHistory({
   redoHistoryRef,
   applyingCanvasHistoryRef,
   deletingCanvasImageIdsRef,
+  agentCanvasCheckpointsRef,
   isUploadingImages,
   isImportingLink,
   isSavingImageName,
@@ -200,6 +206,34 @@ export function useCanvasHistory({
       (image) => !targetIds.has(image.id),
     );
     const signedUrls = new Map<string, string>();
+
+    if (
+      imagesChanged &&
+      isProjectId(projectId) &&
+      agentCanvasCheckpointsRef.current.size > 0
+    ) {
+      const retainedImages = await Promise.all(
+        removedImages.map(async (image) => {
+          if (!image.storagePath) return image;
+          try {
+            return {
+              ...image,
+              sourceFile: await ensureCanvasImageSourceFile(
+                image,
+                projectId,
+                "Could not keep a copy for checkpoint restore.",
+              ),
+            };
+          } catch {
+            return image;
+          }
+        }),
+      );
+      retainCanvasCheckpointImageFiles(
+        agentCanvasCheckpointsRef.current,
+        retainedImages,
+      );
+    }
 
     if (imagesChanged && isProjectId(projectId)) {
       const filesToRestore = restoredTargets.filter(

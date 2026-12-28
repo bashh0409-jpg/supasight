@@ -28,6 +28,13 @@ type SidebarProps = {
   isOpen: boolean;
   projectId: string | null;
   getAgentCanvasContext: (includeWholeCanvas?: boolean) => AgentCanvasContext;
+  captureCanvasPreview: () => Promise<File | null>;
+  getSelectedCanvasMediaFile: () => Promise<File | null>;
+  getSelectedCanvasMediaPreview: () => {
+    name: string;
+    previewUrl: string | null;
+    file: File | null;
+  } | null;
   onPreviewAgentChanges: (
     changes: AgentCanvasChange[],
     context: AgentCanvasContext,
@@ -59,6 +66,9 @@ export default function Sidebar({
   isOpen,
   projectId,
   getAgentCanvasContext,
+  captureCanvasPreview,
+  getSelectedCanvasMediaFile,
+  getSelectedCanvasMediaPreview,
   onPreviewAgentChanges,
   onKeepAgentChanges,
   onDiscardAgentChanges,
@@ -90,6 +100,10 @@ export default function Sidebar({
     conversation,
     agentRun,
     getAgentCanvasContext,
+    captureCanvasPreview,
+    getSelectedCanvasMediaFile,
+    getSelectedCanvasMediaPreview,
+    selectedLayerKey,
     onPreviewAgentChanges,
     onKeepAgentChanges,
     onDiscardAgentChanges,

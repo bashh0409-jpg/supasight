@@ -63,12 +63,12 @@ export default function PromptComposer({
           {attachments.map((attachment) => (
             <div
               key={attachment.id}
-              className="inline-flex max-w-[120px] shrink-0 items-center gap-1 overflow-hidden rounded-md border border-dashed border-white/10 bg-[#444] px-1 py-0.5 font-mono text-[10px] font-semibold leading-4 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+              className="inline-flex max-w-[130px] shrink-0 items-center gap-1 overflow-hidden rounded border border-dashed border-white/10 bg-[#444] px-0.5 py-0.5 font-mono text-[10px] font-semibold leading-4 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
             >
               {attachment.previewUrl ? (
                 <span
                   aria-hidden="true"
-                  className="h-5 w-5 shrink-0 rounded-[2px] bg-cover bg-center"
+                  className="h-4 w-4 shrink-0 rounded bg-cover bg-center"
                   style={{
                     backgroundImage: `url("${attachment.previewUrl}")`,
                   }}
@@ -76,6 +76,7 @@ export default function PromptComposer({
               ) : (
                 <span className="h-3 w-3 shrink-0 rounded-[2px] bg-white" />
               )}
+              
               <span
                 className="min-w-0 flex-1 truncate"
                 title={attachment.file.name}
@@ -85,7 +86,7 @@ export default function PromptComposer({
               <button
                 type="button"
                 aria-label={`Remove ${attachment.file.name}`}
-                className="shrink-0 rounded-xs p-0.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white"
+                className="shrink-0  rounded-xs p-0.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white"
                 onClick={() => onRemoveAttachment(attachment.id)}
               >
                 <X size={12} />
@@ -229,7 +230,7 @@ export default function PromptComposer({
             className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors ${
               isGenerating
                 ? "bg-emerald-500/20 text-emerald-300 hover:bg-red-500/35 hover:text-red-300"
-                : prompt.trim()
+                : prompt.trim() || attachments.length > 0
                   ? "bg-white/20 text-white hover:bg-white/35"
                   : "cursor-not-allowed bg-white/10 text-white/30"
             }`}

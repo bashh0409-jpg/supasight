@@ -8,6 +8,7 @@ import type {
   AgentGeneratedImage,
   AgentRequest,
 } from "@/lib/ai/types";
+import { MAX_AGENT_ATTACHMENTS } from "@/lib/ai/agent-request";
 import {
   getAgentHistory,
   parseAgentResponse,
@@ -28,6 +29,10 @@ export function useAgentSession({
   conversation,
   agentRun,
   getAgentCanvasContext,
+  captureCanvasPreview,
+  getSelectedCanvasMediaFile,
+  getSelectedCanvasMediaPreview,
+  selectedLayerKey,
   onPreviewAgentChanges,
   onKeepAgentChanges,
   onDiscardAgentChanges,
@@ -36,6 +41,14 @@ export function useAgentSession({
   conversation: AgentConversation;
   agentRun: AgentRun;
   getAgentCanvasContext: (includeWholeCanvas?: boolean) => AgentCanvasContext;
+  captureCanvasPreview: () => Promise<File | null>;
+  getSelectedCanvasMediaFile: () => Promise<File | null>;
+  getSelectedCanvasMediaPreview: () => {
+    name: string;
+    previewUrl: string | null;
+    file: File | null;
+  } | null;
+  selectedLayerKey: string | null;
   onPreviewAgentChanges: (
     changes: AgentCanvasChange[],
     context: AgentCanvasContext,
@@ -63,10 +76,30 @@ export function useAgentSession({
   const preparationControllerRef = useRef<AbortController | null>(null);
   const submissionLockRef = useRef(false);
   const proposalActionRef = useRef(false);
+  const dismissedSelectionKeyRef = useRef<string | null>(null);
+  const selectedLayerKeyRef = useRef(selectedLayerKey);
+  const getSelectedCanvasMediaFileRef = useRef(getSelectedCanvasMediaFile);
+  const getSelectedCanvasMediaPreviewRef = useRef(getSelectedCanvasMediaPreview);
+  const captureCanvasPreviewRef = useRef(captureCanvasPreview);
+  const selectionLoadPromiseRef = useRef<Promise<File | null> | null>(null);
+  selectedLayerKeyRef.current = selectedLayerKey;
+  getSelectedCanvasMediaFileRef.current = getSelectedCanvasMediaFile;
+  getSelectedCanvasMediaPreviewRef.current = getSelectedCanvasMediaPreview;
+  captureCanvasPreviewRef.current = captureCanvasPreview;
 
-  const { attachments, addAttachments, removeAttachment } = useAttachments();
+  const {
+    attachments,
+    addAttachments,
+    removeAttachment: removeAttachmentInternal,
+    setSelectionAttachment,
+    setSelectionPreview,
+    clearUserAttachments,
+  } = useAttachments();
   const { messages, setMessages } = conversation;
   const isGenerating = agentRun.status === "running" || isPreparing;
+  const hasUserAttachments = attachments.some(
+    (attachment) => attachment.source !== "selection",
+  );
 
   const isPromptEmpty = prompt.trim().length === 0;
   const canEditMessages =
@@ -75,14 +108,14 @@ export function useAgentSession({
     !pendingProposal &&
     !editingMessageId &&
     isPromptEmpty &&
-    attachments.length === 0;
+    !hasUserAttachments;
   const canRetryMessages =
     conversation.isReady &&
     !isGenerating &&
     pendingProposal === null &&
     !editingMessageId &&
     isPromptEmpty &&
-    attachments.length === 0;
+    !hasUserAttachments;
   const canResendEditedMessage =
     conversation.isReady && !isGenerating && pendingProposal === null;
   const showSuggestions =
@@ -114,7 +147,45 @@ export function useAgentSession({
     setIsPreparing(true);
 
     try {
-      const serializedAttachments = await serializeAttachments(attachments);
+      const selectionAttachment = attachments.find(
+        (attachment) => attachment.source === "selection",
+      );
+      const userAttachments = attachments.filter(
+        (attachment) => attachment.source !== "selection",
+      );
+      let selectionFile =
+        selectionAttachment && !selectionAttachment.pending
+          ? selectionAttachment.file
+          : null;
+
+      let canvasPreview: File | null = null;
+      try {
+        canvasPreview = await captureCanvasPreviewRef.current();
+        if (controller.signal.aborted) return;
+      } catch (error) {
+        throw error instanceof Error
+          ? error
+          : new Error("Could not capture the canvas for the agent.");
+      }
+
+      if (
+        selectedLayerKeyRef.current?.startsWith("image:") &&
+        dismissedSelectionKeyRef.current !== selectedLayerKeyRef.current &&
+        !selectionFile
+      ) {
+        selectionFile =
+          (await (selectionLoadPromiseRef.current ??
+            getSelectedCanvasMediaFileRef.current())) ?? null;
+        if (controller.signal.aborted) return;
+      }
+
+      const filesToSend = [
+        ...(canvasPreview ? [{ file: canvasPreview }] : []),
+        ...(selectionFile ? [{ file: selectionFile }] : []),
+        ...userAttachments.map(({ file }) => ({ file })),
+      ].slice(0, MAX_AGENT_ATTACHMENTS);
+
+      const serializedAttachments = await serializeAttachments(filesToSend);
       if (controller.signal.aborted) return;
       if (pendingProposal && !(await keepPendingProposal())) return;
       if (controller.signal.aborted) return;
@@ -167,7 +238,7 @@ export function useAgentSession({
       if (succeeded) {
         setPrompt("");
         resetPlaceholder();
-        attachments.forEach(({ id }) => removeAttachment(id));
+        clearUserAttachments();
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -192,7 +263,7 @@ export function useAgentSession({
       isGenerating ||
       pendingProposal ||
       !isPromptEmpty ||
-      attachments.length
+      hasUserAttachments
     ) {
       return;
     }
@@ -312,7 +383,7 @@ export function useAgentSession({
       pendingProposal ||
       editingMessageId ||
       !isPromptEmpty ||
-      attachments.length > 0
+      hasUserAttachments
     ) {
       return;
     }
@@ -428,6 +499,51 @@ export function useAgentSession({
       setIsApplyingAgentChanges(false);
     }
   }
+
+  const removeAttachment = (id: string) => {
+    const attachment = attachments.find((item) => item.id === id);
+    if (attachment?.source === "selection") {
+      dismissedSelectionKeyRef.current = selectedLayerKeyRef.current;
+    }
+    removeAttachmentInternal(id);
+  };
+
+  useEffect(() => {
+    dismissedSelectionKeyRef.current = null;
+    let cancelled = false;
+
+    if (!selectedLayerKey?.startsWith("image:")) {
+      selectionLoadPromiseRef.current = null;
+      setSelectionAttachment(null);
+      return;
+    }
+
+    const preview = getSelectedCanvasMediaPreviewRef.current();
+    if (preview?.file) {
+      selectionLoadPromiseRef.current = Promise.resolve(preview.file);
+      setSelectionAttachment(preview.file);
+      return;
+    }
+    if (preview) {
+      setSelectionPreview(preview.name, preview.previewUrl);
+    }
+
+    const loadPromise = getSelectedCanvasMediaFileRef.current();
+    selectionLoadPromiseRef.current = loadPromise;
+    void loadPromise
+      .then((file) => {
+        if (cancelled) return;
+        if (dismissedSelectionKeyRef.current === selectedLayerKey) return;
+        setSelectionAttachment(file);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectionAttachment(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLayerKey, setSelectionAttachment, setSelectionPreview]);
 
   useEffect(
     () => () => {

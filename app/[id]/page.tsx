@@ -123,12 +123,12 @@ import {
   DEFAULT_CANVAS_FOLDER_NAME,
   CANVAS_LAYER_NAME_MAX_LENGTH,
   normalizeCanvasFolderName,
-  isRecord,
   getCanvasMediaUploads,
   settleWithConcurrency,
   uploadCanvasMediaToR2,
   getCanvasMediaReadUrls,
   ensureCanvasImageSourceFile,
+  retainCanvasCheckpointImageFiles,
   type StoredCanvasMedia,
   removeCanvasMediaObjects,
   getCanvasErrorDetails,
@@ -715,6 +715,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     redoHistoryRef,
     applyingCanvasHistoryRef,
     deletingCanvasImageIdsRef,
+    agentCanvasCheckpointsRef,
     isUploadingImages,
     isImportingLink,
     isSavingImageName,
@@ -736,6 +737,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   });
   const {
     getCanvasAgentContext,
+    captureCanvasPreview,
+    getSelectedCanvasMediaAttachment,
+    getSelectedCanvasMediaPreviewAttachment,
     previewCanvasAgentChanges,
     keepCanvasAgentChanges,
     discardCanvasAgentChanges,
@@ -2858,6 +2862,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
             ? { ...canvasImage, sourceFile }
             : canvasImage,
         );
+        retainCanvasCheckpointImageFiles(agentCanvasCheckpointsRef.current, [
+          imageForRollback,
+        ]);
       }
 
       const { data, error } = await client
@@ -3072,6 +3079,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       before.images = before.images.map(
         (image) => imageForUndoById.get(image.id) ?? image,
       );
+      retainCanvasCheckpointImageFiles(
+        agentCanvasCheckpointsRef.current,
+        imagesForUndo,
+      );
 
       if (images.length > 0) {
         if (!client) throw new Error("The project client is unavailable.");
@@ -3263,28 +3274,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     const fingerprint = (async () => {
       let file = image.sourceFile;
       if (!file && image.storagePath) {
-        const response = await fetch("/api/canvas-media", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "download",
-            projectId,
-            storagePath: image.storagePath,
-          }),
-        });
-        if (!response.ok) {
-          const body: unknown = await response.json().catch(() => null);
-          const message =
-            isRecord(body) && typeof body.error === "string"
-              ? body.error
-              : `Could not read existing media (HTTP ${response.status}).`;
-          throw new Error(message);
-        }
-
-        const blob = await response.blob();
-        file = new File([blob], image.fileName, {
-          type: image.mimeType ?? blob.type,
-        });
+        file = await ensureCanvasImageSourceFile(
+          image,
+          projectId,
+          "Could not read existing media.",
+        );
       } else if (!file) {
         const sourceUrl = image.sourceUrl ?? image.signedUrl;
         if (!sourceUrl) {
@@ -4839,6 +4833,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         isOpen={sidebarOpen}
         projectId={projectId}
         getAgentCanvasContext={getCanvasAgentContext}
+        captureCanvasPreview={captureCanvasPreview}
+        getSelectedCanvasMediaFile={getSelectedCanvasMediaAttachment}
+        getSelectedCanvasMediaPreview={getSelectedCanvasMediaPreviewAttachment}
         onPreviewAgentChanges={previewCanvasAgentChanges}
         onKeepAgentChanges={keepCanvasAgentChanges}
         onDiscardAgentChanges={discardCanvasAgentChanges}

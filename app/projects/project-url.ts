@@ -39,13 +39,13 @@ export function createProjectUrl(title: string, projectId: string) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "project";
 
-  return `/p/${slug}-${encodeProjectId(projectId)}`;
+  return `/flow/${slug}-${encodeProjectId(projectId)}`;
 }
 
 export function getProjectRefFromPathname(pathname: string | null) {
   if (pathname === null) return null;
 
-  const match = /^\/p\/([^/]+)\/?$/.exec(pathname);
+  const match = /^\/flow\/([^/]+)\/?$/.exec(pathname);
   return match?.[1] ?? null;
 }
 

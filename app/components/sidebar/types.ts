@@ -8,6 +8,8 @@ export type Attachment = {
   id: string;
   file: File;
   previewUrl: string | null;
+  source?: "user" | "selection";
+  pending?: boolean;
 };
 
 export type ConversationMessage = {

@@ -17,7 +17,7 @@ function getCanvasMetadata() {
 
 export async function generateMetadata({
   params,
-}: PageProps<"/p/[projectRef]">): Promise<Metadata> {
+}: PageProps<"/flow/[projectRef]">): Promise<Metadata> {
   const { projectRef } = await params;
   const projectId = resolveProjectUrlId(null, projectRef);
   if (!projectId || projectId === "invalid-project-reference") {

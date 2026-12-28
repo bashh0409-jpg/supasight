@@ -34,6 +34,11 @@ import {
   type CanvasMediaUpload,
   type StoredCanvasMedia,
 } from "./canvas-media";
+import {
+  captureCanvasAgentPreview,
+  getSelectedCanvasMediaFile,
+  getSelectedCanvasMediaPreview,
+} from "./canvas-agent-vision";
 
 type UseCanvasAgentOptions = {
   projectId: string | null;
@@ -114,11 +119,8 @@ export function useCanvasAgent({
   function getCanvasAgentContext(
     includeWholeCanvas = false,
   ): AgentCanvasContext {
-    const useWholeCanvas = includeWholeCanvas;
+    const useWholeCanvas = includeWholeCanvas || !selectedCanvasItem;
     const selectedKey = useWholeCanvas ? null : selectedCanvasItem;
-    if (!useWholeCanvas && !selectedKey) {
-      return { scope: "selection", selectedKey: null, items: [] };
-    }
 
     const snapshot = getCanvasSnapshot();
     const selectedShape = selectedKey?.startsWith("shape:")
@@ -749,8 +751,36 @@ export function useCanvasAgent({
     }
   }
 
+  async function captureCanvasPreview() {
+    return captureCanvasAgentPreview({
+      snapshot: getCanvasSnapshot(),
+      projectId,
+      canvasWorld: canvasWorldRef.current,
+      canvasZoom: canvasZoomRef.current,
+    });
+  }
+
+  async function getSelectedCanvasMediaAttachment() {
+    return getSelectedCanvasMediaFile({
+      selectedCanvasItem,
+      images: canvasImagesRef.current,
+      projectId,
+      canvasWorld: canvasWorldRef.current,
+    });
+  }
+
+  function getSelectedCanvasMediaPreviewAttachment() {
+    return getSelectedCanvasMediaPreview({
+      selectedCanvasItem,
+      images: canvasImagesRef.current,
+    });
+  }
+
   return {
     getCanvasAgentContext,
+    captureCanvasPreview,
+    getSelectedCanvasMediaAttachment,
+    getSelectedCanvasMediaPreviewAttachment,
     previewCanvasAgentChanges,
     keepCanvasAgentChanges,
     discardCanvasAgentChanges,
