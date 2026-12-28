@@ -16,6 +16,8 @@ import {
 import type { ConversationMessage } from "./types";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import type { AgentStep, RunStatus } from "./agent-types";
+import AgentQuestionForm from "./AgentQuestionForm";
+import { formatAgentQuestions } from "./agent-response";
 
 type ConversationPanelProps = {
   messages: ConversationMessage[];
@@ -37,6 +39,8 @@ type ConversationPanelProps = {
   onResendEditedMessage: (messageId: string, content: string) => void;
   onRetryMessage: (messageId: string) => void;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
+  canAnswerQuestions: boolean;
+  onAnswerQuestions: (messageId: string, reply: string) => void;
 };
 
 export default function ConversationPanel({
@@ -59,6 +63,8 @@ export default function ConversationPanel({
   onResendEditedMessage,
   onRetryMessage,
   onRestoreCheckpoint,
+  canAnswerQuestions,
+  onAnswerQuestions,
 }: ConversationPanelProps) {
   const [hasConversationContentAbove, setHasConversationContentAbove] =
     useState(false);
@@ -128,7 +134,10 @@ export default function ConversationPanel({
   async function copyMessage(message: ConversationMessage) {
     try {
       if (!navigator.clipboard) throw new Error("Clipboard access is unavailable.");
-      await navigator.clipboard.writeText(message.content);
+      const questions = message.questions?.length
+        ? `\n\n${formatAgentQuestions(message.questions)}`
+        : "";
+      await navigator.clipboard.writeText(`${message.content}${questions}`);
       setCopyFeedback({ messageId: message.id, status: "copied" });
     } catch {
       setCopyFeedback({ messageId: message.id, status: "failed" });
@@ -209,7 +218,7 @@ export default function ConversationPanel({
           ref={conversationContentRef}
           className="flex min-h-full flex-col gap-3"
         >
-          {messages.map((message) => {
+          {messages.map((message, index) => {
             const feedback =
               copyFeedback?.messageId === message.id
                 ? copyFeedback.status
@@ -322,6 +331,16 @@ export default function ConversationPanel({
                       >
                         {message.content}
                       </ReactMarkdown>
+                      {message.questions &&
+                        message.questions.length > 0 &&
+                        index === messages.length - 1 &&
+                        !isGenerating && (
+                          <AgentQuestionForm
+                            questions={message.questions}
+                            disabled={!canAnswerQuestions}
+                            onSubmit={(reply) => onAnswerQuestions(message.id, reply)}
+                          />
+                        )}
                     </div>
                   ) : (
                     <p className="whitespace-pre-wrap break-words text-xs leading-tight [overflow-wrap:anywhere]">

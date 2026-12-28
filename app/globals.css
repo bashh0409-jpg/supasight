@@ -244,3 +244,27 @@ button, a {
     50% { transform: scaleY(1); }
   }
 }
+
+[data-canvas-text-editor],
+[data-canvas-text-editor] * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+[data-canvas-text-editor]::selection,
+[data-canvas-text-editor] *::selection {
+  background-color: rgb(14 165 233 / 0.35);
+}
+
+::highlight(canvas-text-selection) {
+  background-color: rgb(14 165 233 / 0.35);
+}
+
+[data-canvas-text-editor][data-empty]::before {
+  content: attr(aria-placeholder);
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  opacity: 0.35;
+  pointer-events: none;
+}

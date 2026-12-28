@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { normalizeCanvasAppearance, type CanvasAppearance } from "@/lib/canvas-appearance";
+import { renderCanvasMedia } from "@/lib/canvas-media-render";
 import SelectField from "./styles/controls/SelectField";
 import StyleField from "./styles/controls/StyleField";
 import StyleSection from "./styles/StyleSection";
@@ -49,6 +51,7 @@ async function rasterizeSource(
   source: Blob | string,
   format: "png" | "jpg",
   scale: number,
+  edits?: { appearance: CanvasAppearance; box: { width: number; height: number } },
 ) {
   const sourceUrl =
     typeof source === "string" ? source : URL.createObjectURL(source);
@@ -60,9 +63,12 @@ async function rasterizeSource(
       image.src = sourceUrl;
     });
 
+    const edited = edits
+      ? renderCanvasMedia(image, { width: image.naturalWidth, height: image.naturalHeight }, edits.box, edits.appearance, scale)
+      : null;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.width = edited?.width ?? Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = edited?.height ?? Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext("2d");
     if (!context) throw new Error("This browser cannot create an export.");
 
@@ -70,7 +76,7 @@ async function rasterizeSource(
       context.fillStyle = "#ffffff";
       context.fillRect(0, 0, canvas.width, canvas.height);
     }
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    context.drawImage(edited ?? image, 0, 0, canvas.width, canvas.height);
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (blob) =>
@@ -139,8 +145,11 @@ export default function ExportPanel({
 
         const clone = svg.cloneNode(true) as SVGSVGElement;
         clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-        clone.setAttribute("width", String(120 * scale));
-        clone.setAttribute("height", String(120 * scale));
+        clone.querySelector("[data-canvas-drawing-hit]")?.remove();
+        const viewBox = svg.viewBox.baseVal;
+        clone.setAttribute("width", String((viewBox?.width || 120) * scale));
+        clone.setAttribute("height", String((viewBox?.height || 120) * scale));
+        clone.setAttribute("color", getComputedStyle(svg).color);
         const svgBlob = new Blob(
           [new XMLSerializer().serializeToString(clone)],
           { type: "image/svg+xml;charset=utf-8" },
@@ -158,6 +167,30 @@ export default function ExportPanel({
         const response = await fetch(image.currentSrc || image.src);
         if (!response.ok) throw new Error("Could not load the selected image.");
         const source = await response.blob();
+        const style = element.querySelector<HTMLElement>("[data-canvas-media-style]")?.dataset.canvasMediaStyle;
+        const appearance = style ? normalizeCanvasAppearance(JSON.parse(style)) : undefined;
+        const host = element as HTMLElement;
+        const edits = appearance && host.offsetWidth > 0 && host.offsetHeight > 0
+          ? { appearance, box: { width: host.offsetWidth, height: host.offsetHeight } }
+          : undefined;
+        if (edits && exportFormat === "svg") {
+          const png = await rasterizeSource(source, "png", scale, edits);
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error("Could not create the export."));
+            reader.readAsDataURL(png);
+          });
+          triggerDownload(
+            new Blob(
+              [`<svg xmlns="http://www.w3.org/2000/svg" width="${edits.box.width * scale}" height="${edits.box.height * scale}"><image width="100%" height="100%" href="${dataUrl}"/></svg>`],
+              { type: "image/svg+xml;charset=utf-8" },
+            ),
+            fileName,
+          );
+          setExportStatus(`Exported ${exportFormat.toUpperCase()}`);
+          return;
+        }
         const blob =
           exportFormat === "svg"
             ? source.type === "image/svg+xml"
@@ -168,7 +201,7 @@ export default function ExportPanel({
                   ],
                   { type: "image/svg+xml;charset=utf-8" },
                 )
-            : await rasterizeSource(source, exportFormat, scale);
+            : await rasterizeSource(source, exportFormat, scale, edits);
         triggerDownload(blob, fileName);
       }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AI_MODELS, type AiModelId, getAiModel } from "@/lib/ai/models";
 import type {
   AgentCanvasChange,
@@ -15,11 +15,21 @@ import {
   requestsWholeCanvas,
   serializeAttachments,
 } from "./agent-response";
+import type { AgentStep } from "./agent-types";
 import type { ConversationMessage } from "./types";
 import { useAttachments } from "./useAttachments";
 import { useAgentConversation } from "./use-agent-conversation";
 import { useAgentRun } from "./use-agent-run";
 import { usePromptPlaceholder } from "./usePromptPlaceholder";
+
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal) {
+  return new Promise<T | null>((resolve, reject) => {
+    const abort = () => resolve(null);
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
 
 type AgentConversation = ReturnType<typeof useAgentConversation>;
 type AgentRun = ReturnType<typeof useAgentRun>;
@@ -61,6 +71,10 @@ export function useAgentSession({
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
   const [isPreparing, setIsPreparing] = useState(false);
+  const [outgoing, setOutgoing] = useState<{
+    message: ConversationMessage;
+    steps: AgentStep[];
+  } | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<AiModelId>(
     AI_MODELS[0].id,
   );
@@ -97,6 +111,10 @@ export function useAgentSession({
   } = useAttachments();
   const { messages, setMessages } = conversation;
   const isGenerating = agentRun.status === "running" || isPreparing;
+  const visibleMessages = useMemo(
+    () => (outgoing ? [...messages, outgoing.message] : messages),
+    [messages, outgoing],
+  );
   const hasUserAttachments = attachments.some(
     (attachment) => attachment.source !== "selection",
   );
@@ -124,35 +142,74 @@ export function useAgentSession({
   const { placeholderText, resetPlaceholder } =
     usePromptPlaceholder(isPromptEmpty);
 
-  const handlePromptAction = async () => {
+  const submitPrompt = async (contentOverride?: string) => {
+    const answering = contentOverride !== undefined;
     if (!conversation.isReady) return;
     if (agentRun.status === "running") {
-      agentRun.stop();
+      if (!answering) agentRun.stop();
       return;
     }
     if (isApplyingAgentChanges) return;
     if (preparationControllerRef.current) {
-      preparationControllerRef.current.abort();
+      if (!answering) preparationControllerRef.current.abort();
       return;
     }
     if (submissionLockRef.current) return;
     if (editingMessageId) return;
 
-    const content = prompt.trim();
-    if (!content && attachments.length === 0) return;
+    const content = (contentOverride ?? prompt).trim();
+    if (!content && (answering || attachments.length === 0)) return;
+
+    const model = getAiModel(selectedModelId);
+    if (!model) {
+      setAgentError("Choose a supported AI model.");
+      return;
+    }
 
     const controller = new AbortController();
     preparationControllerRef.current = controller;
     submissionLockRef.current = true;
     setIsPreparing(true);
 
+    const selectionAttachment = attachments.find(
+      (attachment) => attachment.source === "selection",
+    );
+    const userAttachments = answering
+      ? []
+      : attachments.filter((attachment) => attachment.source !== "selection");
+    const outgoingMessage: ConversationMessage = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content:
+        content ||
+        `Please review the attached file${attachments.length === 1 ? "" : "s"}.`,
+    };
+    setOutgoing({
+      message: outgoingMessage,
+      steps: [
+        {
+          id: `${outgoingMessage.id}-prepare`,
+          kind: "context",
+          title: "Capturing the canvas",
+          content: "",
+          status: "running",
+          startedAt: Date.now(),
+        },
+      ],
+    });
+    if (!answering) {
+      setPrompt("");
+      resetPlaceholder();
+      clearUserAttachments();
+    }
+    setAgentError(null);
+
+    let succeeded = false;
     try {
-      const selectionAttachment = attachments.find(
-        (attachment) => attachment.source === "selection",
-      );
-      const userAttachments = attachments.filter(
-        (attachment) => attachment.source !== "selection",
-      );
+      // Let the sent message paint before capturing the canvas.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (controller.signal.aborted) return;
+
       let selectionFile =
         selectionAttachment && !selectionAttachment.pending
           ? selectionAttachment.file
@@ -160,7 +217,10 @@ export function useAgentSession({
 
       let canvasPreview: File | null = null;
       try {
-        canvasPreview = await captureCanvasPreviewRef.current();
+        canvasPreview = await untilAborted(
+          captureCanvasPreviewRef.current(),
+          controller.signal,
+        );
         if (controller.signal.aborted) return;
       } catch (error) {
         throw error instanceof Error
@@ -174,8 +234,10 @@ export function useAgentSession({
         !selectionFile
       ) {
         selectionFile =
-          (await (selectionLoadPromiseRef.current ??
-            getSelectedCanvasMediaFileRef.current())) ?? null;
+          (await untilAborted(
+            selectionLoadPromiseRef.current ?? getSelectedCanvasMediaFileRef.current(),
+            controller.signal,
+          )) ?? null;
         if (controller.signal.aborted) return;
       }
 
@@ -191,11 +253,6 @@ export function useAgentSession({
       if (controller.signal.aborted) return;
 
       const context = getAgentCanvasContext(requestsWholeCanvas(content));
-      const model = getAiModel(selectedModelId);
-      if (!model) {
-        setAgentError("Choose a supported AI model.");
-        return;
-      }
 
       const request: AgentRequest = {
         modelId: selectedModelId,
@@ -205,23 +262,17 @@ export function useAgentSession({
         context,
         attachments: serializedAttachments,
       };
-      const userMessage: ConversationMessage = {
-        id: crypto.randomUUID(),
-        role: "user",
-        content:
-          content ||
-          `Please review the attached file${attachments.length === 1 ? "" : "s"}.`,
-        request,
-      };
+      const userMessage: ConversationMessage = { ...outgoingMessage, request };
 
-      setMessages([...messages, userMessage]);
-      setAgentError(null);
-      const succeeded = await agentRun.start(request, async (data) => {
+      setMessages((current) => [...current, userMessage]);
+      setOutgoing(null);
+      succeeded = await agentRun.start(request, async (data) => {
         const result = parseAgentResponse(data, context);
         const assistantMessage: ConversationMessage = {
           id: crypto.randomUUID(),
           role: "assistant",
           content: result.message,
+          ...(result.questions?.length ? { questions: result.questions } : {}),
         };
         setMessages((current) => [...current, assistantMessage]);
         if (result.changes.length > 0 || result.generatedImages?.length) {
@@ -235,11 +286,6 @@ export function useAgentSession({
           });
         }
       });
-      if (succeeded) {
-        setPrompt("");
-        resetPlaceholder();
-        clearUserAttachments();
-      }
     } catch (error) {
       if (!controller.signal.aborted) {
         setAgentError(
@@ -253,8 +299,25 @@ export function useAgentSession({
         preparationControllerRef.current = null;
       }
       submissionLockRef.current = false;
+      setOutgoing(null);
       setIsPreparing(false);
+      if (!succeeded && !answering) {
+        setPrompt((current) => current || prompt);
+        if (userAttachments.length > 0) {
+          addAttachments(userAttachments.map(({ file }) => file));
+        }
+      }
     }
+  };
+
+  const handlePromptAction = () => submitPrompt();
+
+  const handleAnswerQuestions = (messageId: string, reply: string) => {
+    const latest = messages.at(-1);
+    if (!latest || latest.id !== messageId || latest.role !== "assistant" || !latest.questions?.length) {
+      return;
+    }
+    void submitPrompt(reply);
   };
 
   function handleEditMessage(messageId: string) {
@@ -345,6 +408,7 @@ export function useAgentSession({
           id: crypto.randomUUID(),
           role: "assistant",
           content: result.message,
+          ...(result.questions?.length ? { questions: result.questions } : {}),
         };
         setMessages([...previousMessages, userMessage, assistantMessage]);
         setEditingMessageId(null);
@@ -420,6 +484,7 @@ export function useAgentSession({
           id: crypto.randomUUID(),
           role: "assistant",
           content: result.message,
+          ...(result.questions?.length ? { questions: result.questions } : {}),
         };
         setMessages([
           ...messages.slice(0, userIndex + 1),
@@ -567,6 +632,8 @@ export function useAgentSession({
     addAttachments,
     removeAttachment,
     isGenerating,
+    outgoing,
+    visibleMessages,
     canEditMessages,
     canRetryMessages,
     canResendEditedMessage,
@@ -574,6 +641,12 @@ export function useAgentSession({
     placeholderText,
     resetPlaceholder,
     handlePromptAction,
+    handleAnswerQuestions,
+    canAnswerQuestions:
+      conversation.isReady &&
+      !isGenerating &&
+      pendingProposal === null &&
+      !editingMessageId,
     handleEditMessage,
     cancelMessageEdit,
     handleResendEditedMessage,

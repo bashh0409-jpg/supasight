@@ -1,30 +1,110 @@
+export type AgentTypography = {
+  fontFamily?: string;
+  fontWeight?: number;
+  fontSize?: number;
+  color?: string;
+  textAlign?: "left" | "center" | "right" | "justify";
+  verticalAlign?: "top" | "middle" | "bottom";
+  textCase?: "none" | "uppercase" | "lowercase" | "capitalize";
+  // Multiples of the font size.
+  lineHeight?: number;
+  letterSpacing?: number;
+  decoration?: string;
+};
+
+export type AgentAutoLayout = {
+  direction?: "horizontal" | "vertical";
+  wrap?: boolean;
+  gap?: number;
+  padding?: number;
+  paddingTop?: number;
+  paddingRight?: number;
+  paddingBottom?: number;
+  paddingLeft?: number;
+  alignX?: "start" | "center" | "end";
+  alignY?: "start" | "center" | "end";
+};
+
+export type AgentSizing = "fixed" | "hug" | "fill";
+
+export type AgentCrop = {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+};
+
+export type AgentGrade = Partial<Record<string, number>>;
+
+export type AgentVideoEdit = {
+  start?: number;
+  end?: number | null;
+  speed?: number;
+  volume?: number;
+};
+
+export type AgentQuestionOption = {
+  id: string;
+  label: string;
+  recommended?: boolean;
+};
+
+export type AgentQuestion = {
+  id: string;
+  prompt: string;
+  options: AgentQuestionOption[];
+  multiple?: boolean;
+};
+
 export type AgentCanvasItemContext = {
   key: string;
   name: string;
-  kind: "image" | "video" | "frame" | "shape" | "link";
+  kind: "image" | "video" | "frame" | "shape" | "link" | "text";
   x: number;
   y: number;
   width: number;
   height: number;
   fill?: string;
   editable: boolean;
+  // The selected frame stays put but can still be restyled.
+  styleEditable?: boolean;
+  parentKey?: string;
+  text?: string;
+  typography?: AgentTypography;
+  autoLayout?: AgentAutoLayout;
+  crop?: AgentCrop;
+  grade?: AgentGrade;
+  video?: AgentVideoEdit;
+  duration?: number;
 };
 
 export type AgentCanvasContext = {
   scope: "selection" | "canvas";
   selectedKey: string | null;
   items: AgentCanvasItemContext[];
+  canCreate?: boolean;
 };
 
 export type AgentCanvasChange = {
   targetKey: string;
   targetName: string;
   rationale: string;
+  create?: "text" | "frame";
+  name?: string;
+  parentKey?: string;
   x?: number;
   y?: number;
   width?: number;
   height?: number;
   fill?: string;
+  text?: string;
+  typography?: AgentTypography;
+  autoLayout?: AgentAutoLayout | null;
+  sizingX?: AgentSizing;
+  sizingY?: AgentSizing;
+  crop?: AgentCrop | null;
+  grade?: AgentGrade | null;
+  video?: AgentVideoEdit | null;
 };
 
 export type AgentAttachment =
@@ -59,6 +139,7 @@ export type AgentResponse = {
   message: string;
   changes: AgentCanvasChange[];
   generatedImages?: AgentGeneratedImage[];
+  questions?: AgentQuestion[];
 };
 
 export type AgentGeneratedImage = {
@@ -79,4 +160,5 @@ export type AgentModelResult = {
   message: string;
   changes: AgentProposalChange[];
   actions: AgentToolAction[];
+  questions?: AgentQuestion[];
 };

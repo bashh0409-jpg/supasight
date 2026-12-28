@@ -1,4 +1,5 @@
 import { CANVAS_ITEM_KEY_PATTERN } from "../ids";
+import { MAX_AGENT_CONTEXT_TEXT_LENGTH, parseAgentAutoLayout, parseAgentCrop, parseAgentGrade, parseAgentTypography, parseAgentVideo } from "./validation";
 import type {
   AgentAttachment,
   AgentCanvasContext,
@@ -33,6 +34,7 @@ const ITEM_KINDS: AgentCanvasItemContext["kind"][] = [
   "frame",
   "shape",
   "link",
+  "text",
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -94,6 +96,25 @@ export function parseAgentCanvasContext(
       return null;
     }
 
+    const typography = candidate.typography === undefined ? undefined : parseAgentTypography(candidate.typography);
+    const autoLayout = candidate.autoLayout === undefined ? undefined : parseAgentAutoLayout(candidate.autoLayout);
+    const crop = candidate.crop === undefined ? undefined : parseAgentCrop(candidate.crop);
+    const grade = candidate.grade === undefined ? undefined : parseAgentGrade(candidate.grade);
+    const video = candidate.video === undefined ? undefined : parseAgentVideo(candidate.video);
+    if (
+      typography === null ||
+      autoLayout === null ||
+      crop === null ||
+      grade === null ||
+      video === null ||
+      (candidate.duration !== undefined && (typeof candidate.duration !== "number" || !Number.isFinite(candidate.duration) || candidate.duration <= 0)) ||
+      (candidate.styleEditable !== undefined && typeof candidate.styleEditable !== "boolean") ||
+      (candidate.parentKey !== undefined && (typeof candidate.parentKey !== "string" || !CANVAS_ITEM_KEY_PATTERN.test(candidate.parentKey))) ||
+      (candidate.text !== undefined && (typeof candidate.text !== "string" || candidate.text.length > MAX_AGENT_CONTEXT_TEXT_LENGTH))
+    ) {
+      return null;
+    }
+
     keys.add(candidate.key);
     items.push({
       key: candidate.key,
@@ -105,6 +126,15 @@ export function parseAgentCanvasContext(
       height: candidate.height,
       ...(typeof candidate.fill === "string" ? { fill: candidate.fill } : {}),
       editable: candidate.editable,
+      ...(candidate.styleEditable === true ? { styleEditable: true } : {}),
+      ...(typeof candidate.parentKey === "string" ? { parentKey: candidate.parentKey } : {}),
+      ...(typeof candidate.text === "string" ? { text: candidate.text } : {}),
+      ...(typography ? { typography } : {}),
+      ...(autoLayout ? { autoLayout } : {}),
+      ...(crop ? { crop } : {}),
+      ...(grade ? { grade } : {}),
+      ...(video ? { video } : {}),
+      ...(typeof candidate.duration === "number" ? { duration: candidate.duration } : {}),
     });
   }
 
@@ -118,6 +148,7 @@ export function parseAgentCanvasContext(
     scope: value.scope,
     selectedKey: value.selectedKey,
     items,
+    ...(value.canCreate === true ? { canCreate: true } : {}),
   };
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import { useEffect, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import {
   Command,
   Crosshair,
@@ -13,13 +13,12 @@ import {
 
 import { iconClass } from "./canvas-model";
 import { MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM } from "./canvas-media";
-import { buttonControls } from "./canvas-ui";
+import { buttonControls, flyoutMenuClass, flyoutMenuItemClass } from "./canvas-ui";
 
 type CanvasZoomPanelProps = {
   zoomPanelRef: RefObject<HTMLDivElement | null>;
   canvasRulersVisible: boolean;
   zoomMenuOpen: boolean;
-  zoomCollapsedSize: { width: number; height: number } | null;
   canvasZoom: number;
   hasCanvasItems: boolean;
   onZoomOut: () => void;
@@ -36,7 +35,6 @@ export default function CanvasZoomPanel({
   zoomPanelRef,
   canvasRulersVisible,
   zoomMenuOpen,
-  zoomCollapsedSize,
   canvasZoom,
   hasCanvasItems,
   onZoomOut,
@@ -48,126 +46,102 @@ export default function CanvasZoomPanel({
   onZoomToFit,
   setZoomMenuOpen,
 }: CanvasZoomPanelProps) {
+  useEffect(() => {
+    if (!zoomMenuOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setZoomMenuOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape, true);
+    return () => window.removeEventListener("keydown", closeOnEscape, true);
+  }, [setZoomMenuOpen, zoomMenuOpen]);
+
+  const options: {
+    label: string;
+    Icon: typeof Scan;
+    shortcut: ReactNode;
+    disabled?: boolean;
+    run: () => void;
+  }[] = [
+    { label: "Center canvas", Icon: LocateFixed, shortcut: "⇧C", disabled: !hasCanvasItems, run: onCenterCanvas },
+    { label: "Center on origin", Icon: Crosshair, shortcut: "(0, 0)", run: onCenterOrigin },
+    {
+      label: "Zoom to 100%",
+      Icon: RotateCcw,
+      shortcut: (
+        <>
+          <Command size={10} aria-hidden="true" />0
+        </>
+      ),
+      run: onZoomToHundred,
+    },
+    { label: "Zoom to fit", Icon: Scan, shortcut: "⇧1", disabled: !hasCanvasItems, run: onZoomToFit },
+  ];
+
   return (
     <div
       ref={zoomPanelRef}
       className={`absolute ${
         canvasRulersVisible ? "bottom-4 right-4" : "bottom-2 right-2"
-      } flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[width,height,bottom,right] duration-300 ease-out`}
-      style={
-        zoomCollapsedSize
-          ? {
-              width: zoomMenuOpen ? 192 : zoomCollapsedSize.width,
-              height: zoomMenuOpen ? 192 : zoomCollapsedSize.height,
-            }
-          : undefined
-      }
+      } flex items-center gap-1 rounded-xl border-2 border-black/5 bg-[#333333] p-0.5 text-white transition-[bottom,right] duration-300 ease-out`}
     >
-      <div
-        className={`flex items-center gap-1 ${
-          zoomCollapsedSize ? "absolute bottom-0.5 right-0.5" : ""
-        }`}
+      <button
+        type="button"
+        aria-label="Zoom out"
+        title="Zoom out (⌘ -)"
+        disabled={canvasZoom <= MIN_CANVAS_ZOOM}
+        className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
+        onClick={onZoomOut}
       >
-        <button
-          type="button"
-          aria-label="Zoom out"
-          title="Zoom out (⌘ -)"
-          disabled={canvasZoom <= MIN_CANVAS_ZOOM}
-          className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
-          onClick={onZoomOut}
-        >
-          <ZoomOut size={20} className={iconClass} />
-        </button>
+        <ZoomOut size={20} className={iconClass} />
+      </button>
 
-        <button
-          type="button"
-          aria-label="Zoom options"
-          aria-haspopup="menu"
-          aria-expanded={zoomMenuOpen}
-          className="min-w-10 cursor-pointer rounded-lg p-1 text-xs font-bold uppercase hover:bg-white/10"
-          onClick={onToggleZoomMenu}
-        >
-          {Math.round(canvasZoom * 100)}
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          title="Zoom in (⌘ +)"
-          disabled={canvasZoom >= MAX_CANVAS_ZOOM}
-          className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
-          onClick={onZoomIn}
-        >
-          <ZoomIn size={20} className={iconClass} />
-        </button>
-      </div>
+      <button
+        type="button"
+        aria-label="Zoom options"
+        aria-haspopup="menu"
+        aria-expanded={zoomMenuOpen}
+        className={`min-w-10 cursor-pointer rounded-lg p-1 text-xs font-bold uppercase hover:bg-white/10 ${
+          zoomMenuOpen ? "bg-white/20" : ""
+        }`}
+        onClick={onToggleZoomMenu}
+      >
+        {Math.round(canvasZoom * 100)}
+      </button>
+      <button
+        type="button"
+        aria-label="Zoom in"
+        title="Zoom in (⌘ +)"
+        disabled={canvasZoom >= MAX_CANVAS_ZOOM}
+        className={`${buttonControls} disabled:cursor-not-allowed disabled:opacity-40`}
+        onClick={onZoomIn}
+      >
+        <ZoomIn size={20} className={iconClass} />
+      </button>
+
       {zoomMenuOpen && (
-        <div
-          role="menu"
-          aria-label="Zoom options"
-          className="absolute inset-x-1 top-1 flex flex-col "
-        >
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!hasCanvasItems}
-            className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-            onClick={() => {
-              onCenterCanvas();
-              setZoomMenuOpen(false);
-            }}
-          >
-            <LocateFixed size={14} aria-hidden="true" />
-            <span>Center canvas</span>
-            <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex gap-2 text-white/50">
-              Shift + C
-            </kbd>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10"
-            onClick={() => {
-              onCenterOrigin();
-              setZoomMenuOpen(false);
-            }}
-          >
-            <Crosshair size={14} aria-hidden="true" />
-            <span>Center on origin</span>
-            <kbd className="ml-auto text-[10px] font-sans text-white/50">
-              (0, 0)
-            </kbd>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10"
-            onClick={() => {
-              onZoomToHundred();
-              setZoomMenuOpen(false);
-            }}
-          >
-            <RotateCcw size={14} aria-hidden="true" />
-            <span>Zoom to 100%</span>
-            <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex  text-white/50">
-              <Command size={10} />+ 0
-            </kbd>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!hasCanvasItems}
-            className="flex u items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold font-mono tracking-tighter capitalize hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-            onClick={() => {
-              onZoomToFit();
-              setZoomMenuOpen(false);
-            }}
-          >
-            <Scan size={14} aria-hidden="true" />
-            <span>Zoom to fit</span>
-            <kbd className="ml-auto uppercase text-[10px] flex items-center font-sans flex gap-2 text-white/50">
-              Shift + 1
-            </kbd>
-          </button>
+        <div role="menu" aria-label="Zoom options" className={`${flyoutMenuClass} -right-0.5`}>
+          {options.map(({ label, Icon, shortcut, disabled, run }) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              disabled={disabled}
+              className={flyoutMenuItemClass}
+              onClick={() => {
+                run();
+                setZoomMenuOpen(false);
+              }}
+            >
+              <span aria-hidden="true" className="flex h-5 w-5 items-center justify-center">
+                <Icon size={14} />
+              </span>
+              <span className="flex-1 text-left">{label}</span>
+              <kbd className="ml-3 flex items-center gap-0.5 font-sans text-white/50">{shortcut}</kbd>
+            </button>
+          ))}
         </div>
       )}
     </div>

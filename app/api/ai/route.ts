@@ -440,7 +440,11 @@ export async function POST(request: Request) {
                   : result.message,
               changes: result.changes.map((change) => ({
                 ...change,
-                targetName:
+                targetName: change.create
+                  ? change.create === "frame"
+                    ? `New frame: ${change.name ?? "Frame"}`
+                    : `New text: ${(change.text ?? "").slice(0, 40)}`
+                  :
                   (result.actions.some(
                     (action) => action.targetKey === change.targetKey,
                   )
@@ -449,6 +453,7 @@ export async function POST(request: Request) {
                   change.targetKey,
               })),
               ...(generatedImages.length > 0 ? { generatedImages } : {}),
+              ...(result.questions?.length ? { questions: result.questions } : {}),
             },
           });
           send({ type: "done" });

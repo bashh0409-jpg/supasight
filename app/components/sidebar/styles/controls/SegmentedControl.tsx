@@ -7,9 +7,11 @@ export default function SegmentedControl<T extends string>({
   value,
   options,
   onChange,
+  mixed = false,
 }: {
   label: string;
   value: T;
+  mixed?: boolean;
   options: readonly {
     value: T;
     label: string;
@@ -17,7 +19,9 @@ export default function SegmentedControl<T extends string>({
   }[];
   onChange: (value: T) => void;
 }) {
-  const activeIndex = options.findIndex((option) => option.value === value);
+  const activeIndex = mixed
+    ? -1
+    : options.findIndex((option) => option.value === value);
 
   return (
     <div
@@ -29,6 +33,7 @@ export default function SegmentedControl<T extends string>({
         aria-hidden="true"
         className="absolute bottom-1 left-1 top-1 rounded-xs bg-white/20 transition-transform duration-300 ease-out motion-reduce:transition-none"
         style={{
+          display: activeIndex < 0 ? "none" : undefined,
           width: `calc((100% - 0.5rem) / ${options.length})`,
           transform: `translateX(${activeIndex * 100}%)`,
         }}
@@ -38,11 +43,11 @@ export default function SegmentedControl<T extends string>({
           key={optionValue}
           type="button"
           aria-label={optionLabel}
-          aria-pressed={value === optionValue}
+          aria-pressed={!mixed && value === optionValue}
           onClick={() => onChange(optionValue)}
           className="relative flex h-5 flex-1 items-center justify-center rounded-xs text-white outline-none focus-visible:bg-white/20"
         >
-          <Icon size={16} />
+          <Icon size={14} />
         </button>
       ))}
     </div>

@@ -1,0 +1,20 @@
+---
+description: Every canvas item type must support alignment guides and spacing measurements
+alwaysApply: true
+---
+
+# Canvas item alignment
+
+Every canvas item type, including new ones, must show the same alignment guides and spacing measurements as images while it is moved.
+
+- Add new item types as members of `CanvasShape` in `app/[id]/canvas-model.tsx`.
+- Render each item's root element with `data-canvas-shape-id={id}` in `app/[id]/CanvasItems.tsx`, so it can be dragged and used as an alignment target.
+- Route any new move interaction through `getCanvasMoveAlignmentStart` and `getCanvasMoveAlignment` in `app/[id]/page.tsx`.
+- Call `reparentCanvasItemToContainingFrame` while moving any item, so it joins and leaves frames the same way images do.
+- For a resizable item, store numeric `width` and `height` and render `data-canvas-resize-handle` buttons. Resizing then uses `getCanvasResizeAlignment` automatically.
+
+```tsx
+<div key={id} data-canvas-shape-id={id} className={shapeClasses} style={positionStyle}>
+  ...
+</div>
+```

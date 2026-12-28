@@ -31,7 +31,7 @@ Email sign-in uses a passwordless link. Successful OAuth and email sign-ins retu
 
 ### Google Fonts catalog
 
-The authenticated `/api/fonts` endpoint provides the full Google Fonts family catalog for future canvas typography and accepts an optional `q` search parameter. To enable it, enable the Google Fonts Developer API in Google Cloud, create an API key restricted to that API, and set `GOOGLE_FONTS_API_KEY` in `.env.local` and your deployment environment. Keep this key server-only; font file URLs are not returned by the endpoint.
+The authenticated `/api/fonts` endpoint provides the full Google Fonts family catalog for canvas text typography and accepts an optional `q` search parameter. To enable it, enable the Google Fonts Developer API in Google Cloud, create an API key restricted to that API, and set `GOOGLE_FONTS_API_KEY` in `.env.local` and your deployment environment. Keep this key server-only; font file URLs are not returned by the endpoint.
 
 ### Canvas AI agent
 
@@ -45,7 +45,7 @@ Background removal is available for a selected image using fal.ai's [`fal-ai/bir
 
 Run [`supabase/projects.sql`](./supabase/projects.sql) in the Supabase SQL Editor to create or update the projects table schema; it is safe to rerun. Apply each file in [`supabase/migrations/`](./supabase/migrations/) in timestamp order. Run [`20261212135400_project_sharing.sql`](./supabase/migrations/20261212135400_project_sharing.sql) to add project sharing. Owners can keep projects private, allow all signed-in users to view them, or allow specific signed-in accounts by email. Email sharing does not send invitations; recipients must sign in with an allowed address.
 
-[`20261213112500_project_canvas_state.sql`](./supabase/migrations/20261213112500_project_canvas_state.sql) saves project shapes, link cards, pan and zoom, and grid settings. Canvas image files and their positions are stored separately.
+[`20261213112500_project_canvas_state.sql`](./supabase/migrations/20261213112500_project_canvas_state.sql) saves project shapes, text, link cards, pan and zoom, and grid settings. Canvas image files and their positions are stored separately. Use the Text tool or press `T`, then click the canvas to add text. Double-click text to edit it. Select a text layer and open **Styles** to change its font, weight, color, size, spacing, alignment, and decoration. While editing text, highlight part of it to apply character styles such as font, weight, color, and size to only that selection.
 
 [`20261213114000_canvas_image_details.sql`](./supabase/migrations/20261213114000_canvas_image_details.sql) adds image file-size metadata for the canvas details dialog and backfills existing images from Storage metadata when available.
 

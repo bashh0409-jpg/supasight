@@ -33,12 +33,16 @@ export default function ColorField({
   onChange,
   canvasColors = [],
   disabled = false,
+  mixed = false,
+  swatch = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   canvasColors?: string[];
   disabled?: boolean;
+  mixed?: boolean;
+  swatch?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [format, setFormat] = useState<ColorFormat>("HEX");
@@ -109,26 +113,50 @@ export default function ColorField({
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-expanded={isOpen}
-        aria-controls={flyoutId}
-        aria-label={`${label}: ${formatColor(color, "HEX")}`}
-        disabled={disabled}
-        onClick={() => setIsOpen((open) => !open)}
-        className="flex h-6 w-34 items-center justify-between gap-1 rounded bg-white/10 p-1 font-semibold uppercase text-white outline-none transition-colors duration-200 hover:bg-white/20 focus-visible:bg-white/20 disabled:cursor-default disabled:opacity-50"
-      >
-        <span className="flex min-w-0 items-center gap-1">
+      {swatch ? (
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={flyoutId}
+          aria-label={`${label}: ${formatColor(color, "HEX")}`}
+          title={label}
+          disabled={disabled}
+          onClick={() => setIsOpen((open) => !open)}
+          className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg outline-none hover:bg-[#555] focus-visible:bg-[#555] ${
+            isOpen ? "bg-white/20" : ""
+          }`}
+        >
           <span
             aria-hidden="true"
-            className="aspect-square h-4 rounded-xs"
+            className="h-4 w-4 rounded-full ring-1 ring-white/40"
             style={{ backgroundColor: value }}
           />
-          <span className="truncate">{formatColor(color, "HEX")}</span>
-        </span>
-        <ChevronDown size={12} aria-hidden="true" />
-      </button>
+        </button>
+      ) : (
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={flyoutId}
+          aria-label={`${label}: ${mixed ? "Mixed" : formatColor(color, "HEX")}`}
+          disabled={disabled}
+          onClick={() => setIsOpen((open) => !open)}
+          className="flex h-6 w-34 items-center justify-between gap-1 rounded bg-white/10 p-1 font-semibold uppercase text-white outline-none transition-colors duration-200 hover:bg-white/20 focus-visible:bg-white/20 disabled:cursor-default disabled:opacity-50"
+        >
+          <span className="flex min-w-0 items-center gap-1">
+            <span
+              aria-hidden="true"
+              className="aspect-square h-4 rounded-xs"
+              style={{ backgroundColor: value }}
+            />
+            <span className="truncate">
+              {mixed ? "Mixed" : formatColor(color, "HEX")}
+            </span>
+          </span>
+          <ChevronDown size={12} aria-hidden="true" />
+        </button>
+      )}
 
       <SidebarFlyout
         anchorRef={buttonRef}
@@ -136,6 +164,7 @@ export default function ColorField({
         id={flyoutId}
         isOpen={isOpen}
         maxHeight={440}
+        placement={swatch ? "above" : "side"}
         onClose={() => setIsOpen(false)}
       >
         <div className="flex h-full min-h-0 flex-col gap-2 p-2">
@@ -257,7 +286,7 @@ export default function ColorField({
             </button>
           </div>
           <label className="flex shrink-0 items-center gap-2">
-            <span className="w-12 text-[9px] font-semibold text-white/50">
+            <span className="w-12 hidden text-[9px] font-semibold text-white/50">
               HUE
             </span>
             <input
@@ -277,7 +306,7 @@ export default function ColorField({
             />
           </label>
           <label className="flex shrink-0 items-center gap-2">
-            <span className="w-12 text-[9px] font-semibold text-white/50">
+            <span className="w-12 hidden text-[9px] font-semibold text-white/50">
               OPACITY
             </span>
             <input

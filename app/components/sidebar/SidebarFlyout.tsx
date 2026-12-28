@@ -11,6 +11,7 @@ import {
 
 type FlyoutPosition = {
   left: number;
+  top?: number;
   width: number;
   height: number;
 };
@@ -24,6 +25,7 @@ type SidebarFlyoutProps = {
   maxHeight?: number;
   onClose: () => void;
   width?: number;
+  placement?: "side" | "above";
 };
 
 export default function SidebarFlyout({
@@ -35,6 +37,7 @@ export default function SidebarFlyout({
   maxHeight = 480,
   onClose,
   width: requestedWidth = 276,
+  placement = "side",
 }: SidebarFlyoutProps) {
   const [position, setPosition] = useState<FlyoutPosition | null>(null);
   const flyoutRef = useRef<HTMLElement>(null);
@@ -52,6 +55,18 @@ export default function SidebarFlyout({
       const margin = 8;
       const width = Math.min(requestedWidth, window.innerWidth - margin * 2);
       const height = Math.min(maxHeight, window.innerHeight - margin * 2);
+      if (placement === "above") {
+        const bounds = anchor.getBoundingClientRect();
+        const anchorTop = anchor.closest("[data-flyout-anchor]")?.getBoundingClientRect().top ?? bounds.top;
+        const fitted = Math.min(height, Math.max(160, anchorTop - margin * 2));
+        setPosition({
+          left: Math.max(margin, Math.min(bounds.left + bounds.width / 2 - width / 2, window.innerWidth - width - margin)),
+          top: Math.max(margin, anchorTop - fitted - margin),
+          width,
+          height: fitted,
+        });
+        return;
+      }
       const left = Math.max(
         margin,
         Math.min(sidebarRight + margin, window.innerWidth - width - margin),
@@ -68,7 +83,7 @@ export default function SidebarFlyout({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [anchorRef, isOpen, maxHeight, requestedWidth]);
+  }, [anchorRef, isOpen, maxHeight, placement, requestedWidth]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -106,10 +121,12 @@ export default function SidebarFlyout({
     <section
       ref={flyoutRef}
       id={id}
+      data-sidebar-flyout
       role="dialog"
       aria-label={ariaLabel}
-      className="fixed top-1/2 z-[70] flex -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-[#333] p-2 text-left text-white shadow-2xl"
+      className={`fixed ${position.top === undefined ? "top-1/2 -translate-y-1/2" : ""} z-[70] flex flex-col overflow-hidden rounded-xl bg-[#333] p-2 text-left text-white shadow-2xl`}
       style={{
+        top: position.top,
         left: position.left,
         width: position.width,
         height: position.height,

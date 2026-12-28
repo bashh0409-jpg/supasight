@@ -219,7 +219,7 @@ export default function CanvasModals({
                     id={`canvas-image-details-title-${imageDetails.id}`}
                     className="my-2 px-2 text-xs font-semibold leading-tight"
                   >
-                    Image details
+                    File details
                   </h2>
                   <dl className="grid gap-1 px-2 py-1 font-semibold">
                     <div className="flex flex-col items-start gap-">

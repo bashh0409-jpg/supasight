@@ -13,6 +13,8 @@ type ChangeReviewBarProps = {
 
 function describeChange(change: AgentCanvasChange) {
   const updates: string[] = [];
+  if (change.create) updates.push(`new ${change.create}`);
+  if (change.text !== undefined && !change.create) updates.push(`text "${change.text.slice(0, 40)}"`);
   if (change.x !== undefined) updates.push(`x ${Math.round(change.x)}`);
   if (change.y !== undefined) updates.push(`y ${Math.round(change.y)}`);
   if (change.width !== undefined) {
@@ -22,6 +24,36 @@ function describeChange(change: AgentCanvasChange) {
     updates.push(`height ${Math.round(change.height)}`);
   }
   if (change.fill !== undefined) updates.push(`fill ${change.fill}`);
+  const typography = change.typography;
+  if (typography) {
+    if (typography.fontFamily) updates.push(typography.fontFamily);
+    if (typography.fontSize) updates.push(`${typography.fontSize}px`);
+    if (typography.fontWeight) updates.push(`weight ${typography.fontWeight}`);
+    if (typography.color) updates.push(typography.color);
+    if (typography.textAlign) updates.push(`align ${typography.textAlign}`);
+    if (updates.length === 0) updates.push("typography");
+  }
+  if (change.autoLayout === null) updates.push("remove auto layout");
+  else if (change.autoLayout) {
+    const { direction, gap, padding } = change.autoLayout;
+    updates.push(
+      ["auto layout", direction, gap !== undefined ? `gap ${gap}` : null, padding !== undefined ? `padding ${padding}` : null]
+        .filter(Boolean)
+        .join(" "),
+    );
+  }
+  if (change.sizingX) updates.push(`width ${change.sizingX}`);
+  if (change.sizingY) updates.push(`height ${change.sizingY}`);
+  if (change.crop === null) updates.push("remove crop");
+  else if (change.crop) updates.push("crop");
+  if (change.grade === null) updates.push("reset grade");
+  else if (change.grade) updates.push("color grade");
+  if (change.video === null) updates.push("reset playback");
+  else if (change.video) {
+    if (change.video.start !== undefined || change.video.end !== undefined) updates.push("trim");
+    if (change.video.speed !== undefined) updates.push(`${change.video.speed}x`);
+    if (change.video.volume !== undefined) updates.push(`volume ${change.video.volume}%`);
+  }
   return updates.join(" · ");
 }
 
@@ -105,7 +137,9 @@ export default function ChangeReviewBar({
             ))}
             {generatedImages.map((image) => (
               <li key={image.sourceKey} className="text-[10px] leading-4">
-                <p className="font-semibold">{image.fileName}</p>
+                <code className="rounded-sm mx-0.5 border border-amber-400/20 bg-amber-400/10 px-0.5 font-mono text-[0.875em] text-amber-300">
+                  {image.fileName}
+                </code>
                 <p className="text-white/60">New image beside the original</p>
               </li>
             ))}

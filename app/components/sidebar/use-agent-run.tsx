@@ -43,6 +43,7 @@ function isAgentResponse(value: unknown): value is AgentResponse {
             typeof image.mediaType === "string" &&
             typeof image.data === "string",
         ))) &&
+    (value.questions === undefined || Array.isArray(value.questions)) &&
     value.changes.every(
       (change) =>
         isRecord(change) &&

@@ -1,7 +1,12 @@
 "use client";
 
+import { hasCanvasAppearanceChanged } from "@/lib/canvas-appearance";
+
+import { hasCanvasAutoLayoutItemChanged } from "@/lib/canvas-auto-layout";
+
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
+import { hasCanvasLayerTransformChanged } from "@/lib/canvas-layout";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
 import {
   toCanvasImageRow,
@@ -10,6 +15,7 @@ import {
   type CanvasShape,
   type CanvasSnapshot,
   type CanvasState,
+  hasCanvasLayerLockChanged,
 } from "./canvas-model";
 import {
   CANVAS_IMAGE_BUCKET,
@@ -177,7 +183,8 @@ export function useCanvasHistory({
           target.y !== image.y ||
           target.width !== image.width ||
           target.height !== image.height ||
-          target.aspectLocked !== image.aspectLocked
+          target.aspectLocked !== image.aspectLocked ||
+          (hasCanvasLayerTransformChanged(target, image) || hasCanvasAutoLayoutItemChanged(target, image) || hasCanvasLayerLockChanged(target, image) || hasCanvasAppearanceChanged(target, image))
         );
       });
 
@@ -199,7 +206,8 @@ export function useCanvasHistory({
           target.y !== current.y ||
           target.width !== current.width ||
           target.height !== current.height ||
-          target.aspectLocked !== current.aspectLocked)
+          target.aspectLocked !== current.aspectLocked ||
+          (hasCanvasLayerTransformChanged(target, current) || hasCanvasAutoLayoutItemChanged(target, current) || hasCanvasLayerLockChanged(target, current) || hasCanvasAppearanceChanged(target, current)))
       );
     });
     const removedImages = currentImages.filter(

@@ -4,6 +4,7 @@ import {
   CLIENT_MAX_AGENT_ATTACHMENT_BYTES,
   MAX_AGENT_ATTACHMENTS,
   MAX_AGENT_HISTORY_LENGTH,
+  MAX_AGENT_PROMPT_LENGTH,
   MAX_AGENT_TEXT_ATTACHMENT_CHARS,
 } from "@/lib/ai/agent-request";
 import type {
@@ -11,8 +12,10 @@ import type {
   AgentCanvasChange,
   AgentCanvasContext,
   AgentGeneratedImage,
+  AgentQuestion,
   AgentResponse,
 } from "@/lib/ai/types";
+import { parseAgentQuestions, validateAgentModelResult } from "@/lib/ai/validation";
 import type { ConversationMessage } from "./types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -90,64 +93,34 @@ export function parseAgentResponse(
     throw new Error("The agent returned an invalid response.");
   }
 
+  const questions = parseAgentQuestions(value.questions);
+  if (
+    !questions ||
+    (questions.length > 0 &&
+      (value.changes.length > 0 ||
+        (Array.isArray(value.generatedImages) && value.generatedImages.length > 0)))
+  ) {
+    throw new Error("The agent returned an invalid response.");
+  }
+
   const changes: AgentCanvasChange[] = [];
   const allowedTargets = new Map(
     context.items
       .filter((item) => item.editable)
       .map((item) => [item.key, item]),
   );
-  const seenTargets = new Set<string>();
-
-  for (const candidate of value.changes) {
-    if (
-      !isRecord(candidate) ||
-      typeof candidate.targetKey !== "string" ||
-      typeof candidate.targetName !== "string" ||
-      typeof candidate.rationale !== "string"
-    ) {
+  const names: string[] = [];
+  const proposals = value.changes.map((candidate) => {
+    if (!isRecord(candidate) || typeof candidate.targetName !== "string") {
       throw new Error("The agent returned an invalid canvas proposal.");
     }
-    const target = allowedTargets.get(candidate.targetKey);
-    if (!target || seenTargets.has(candidate.targetKey)) {
-      throw new Error("The agent proposed a change outside the supplied canvas context.");
-    }
-    seenTargets.add(candidate.targetKey);
-
-    const change: AgentCanvasChange = {
-      targetKey: candidate.targetKey,
-      targetName: candidate.targetName,
-      rationale: candidate.rationale,
-    };
-    for (const key of ["x", "y", "width", "height"] as const) {
-      if (candidate[key] === undefined) continue;
-      if (
-        typeof candidate[key] !== "number" ||
-        !Number.isFinite(candidate[key])
-      ) {
-        throw new Error("The agent returned an invalid canvas measurement.");
-      }
-      change[key] = candidate[key];
-    }
-    if (candidate.fill !== undefined) {
-      if (
-        target.kind !== "frame" ||
-        typeof candidate.fill !== "string" ||
-        !/^#[\da-f]{6}$/i.test(candidate.fill)
-      ) {
-        throw new Error("The agent returned an invalid frame color.");
-      }
-      change.fill = candidate.fill;
-    }
-    if (
-      change.x === undefined &&
-      change.y === undefined &&
-      change.width === undefined &&
-      change.height === undefined &&
-      change.fill === undefined
-    ) {
-      throw new Error("The agent returned an empty canvas change.");
-    }
-    changes.push(change);
+    const { targetName, ...proposal } = candidate;
+    names.push(targetName);
+    return proposal;
+  });
+  if (proposals.length > 0) {
+    const validated = validateAgentModelResult({ message: "Proposal", changes: proposals }, context);
+    validated.changes.forEach((change, index) => changes.push({ ...change, targetName: names[index] }));
   }
   const generatedImages: AgentGeneratedImage[] = [];
   for (const candidate of value.generatedImages ?? []) {
@@ -182,7 +155,39 @@ export function parseAgentResponse(
     message: value.message,
     changes,
     ...(generatedImages.length > 0 ? { generatedImages } : {}),
+    ...(questions.length > 0 ? { questions } : {}),
   };
+}
+
+export function formatAgentQuestions(questions: AgentQuestion[]) {
+  return questions
+    .map((question, index) => {
+      const options = question.options
+        .map((option) => `- ${option.label}${option.recommended ? " (recommended)" : ""}`)
+        .join("\n");
+      const choice = question.multiple ? " (choose one or more)" : "";
+      return `${index + 1}. ${question.prompt}${choice}\n${options}`;
+    })
+    .join("\n\n");
+}
+
+export function formatAgentQuestionReply(
+  questions: AgentQuestion[],
+  answers: Record<string, { optionIds?: string[]; custom?: string }>,
+) {
+  const lines: string[] = [];
+  for (const question of questions) {
+    const answer = answers[question.id];
+    const custom = answer?.custom?.trim() ?? "";
+    const selected = question.options.filter((item) => answer?.optionIds?.includes(item.id));
+    const text = custom || (selected.length > 0
+      ? (question.multiple ? selected.map((item) => `- ${item.label}`).join("\n") : selected[0].label)
+      : "");
+    if (!text) return null;
+    lines.push(questions.length === 1 ? text : `${question.prompt}\n${text}`);
+  }
+  const reply = lines.join("\n\n");
+  return reply.length <= MAX_AGENT_PROMPT_LENGTH ? reply : null;
 }
 
 export function requestsWholeCanvas(prompt: string) {
@@ -199,7 +204,13 @@ export function requestsWholeCanvas(prompt: string) {
 }
 
 export function getAgentHistory(messages: ConversationMessage[]) {
-  return messages
-    .slice(-MAX_AGENT_HISTORY_LENGTH)
-    .map(({ role, content }) => ({ role, content }));
+  return messages.slice(-MAX_AGENT_HISTORY_LENGTH).map((message) => {
+    const questions = message.questions?.length
+      ? `\n\n${formatAgentQuestions(message.questions)}`
+      : "";
+    return {
+      role: message.role,
+      content: `${message.content}${questions}`.slice(0, MAX_AGENT_PROMPT_LENGTH),
+    };
+  });
 }

@@ -11,6 +11,7 @@ import {
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
 import {
   normalizeCanvasItemOrder,
+  normalizeCanvasShapes,
   type CanvasAgentPreview,
   type CanvasHistoryEntry,
   type CanvasImage,
@@ -398,15 +399,16 @@ export function useLoadCanvasState({
         };
         if (!savedState) return;
 
+        const shapes = normalizeCanvasShapes(savedState.shapes);
         const state: CanvasState = {
-          shapes: savedState.shapes,
+          shapes,
           itemOrder: normalizeCanvasItemOrder(
             Array.isArray(savedState.item_order)
               ? savedState.item_order.filter(
                   (key): key is string => typeof key === "string",
                 )
               : [],
-            savedState.shapes,
+            shapes,
             canvasImagesRef.current,
             !canvasImagesLoadedRef.current,
           ),

@@ -12,6 +12,7 @@ export default function NumberField({
   onCommit,
   min,
   disabled = false,
+  mixed = false,
 }: {
   label: string;
   indicator?: string;
@@ -21,6 +22,7 @@ export default function NumberField({
   onCommit?: (value: number) => void;
   min?: number;
   disabled?: boolean;
+  mixed?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
 
@@ -43,7 +45,8 @@ export default function NumberField({
         inputMode={min === undefined ? "text" : "decimal"}
         aria-label={label}
         disabled={disabled}
-        value={disabled ? "Auto" : (draft ?? value)}
+        value={disabled ? "Auto" : (draft ?? (mixed ? "" : value))}
+        placeholder={mixed ? "Mixed" : undefined}
         onFocus={(event) => event.target.select()}
         onChange={(event) => {
           const text = event.target.value;
@@ -70,7 +73,7 @@ export default function NumberField({
         onKeyDown={(event) => {
           if (event.key === "Enter") event.currentTarget.blur();
         }}
-        className={`h-full w-full min-w-0 bg-transparent pr-5 font-semibold text-white outline-none ${
+        className={`h-full w-full min-w-0 bg-transparent pr-5 font-semibold text-white outline-none placeholder:text-white/60 ${
           indicator ? "pl-5" : "pl-2"
         }`}
       />

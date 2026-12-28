@@ -19,6 +19,7 @@ import {
 import { getAiModel } from "@/lib/ai/models";
 import { createClient } from "@/lib/supabase/client";
 import type { AgentRequest } from "@/lib/ai/types";
+import { parseAgentQuestions } from "@/lib/ai/validation";
 import type { ConversationMessage } from "./types";
 
 type MessageState = {
@@ -95,11 +96,14 @@ function parseSavedMessages(
     if (item.request !== undefined && !request) {
       throw new Error("The saved conversation contains an invalid request.");
     }
+    const questions =
+      item.role === "assistant" ? parseAgentQuestions(item.questions) : [];
     messages.push({
       id: item.id,
       role: item.role,
       content: item.content,
       ...(request ? { request } : {}),
+      ...(questions && questions.length > 0 ? { questions } : {}),
     });
   }
   return messages;

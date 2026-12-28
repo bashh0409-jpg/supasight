@@ -1,47 +1,85 @@
 "use client";
 
-import type { RefObject } from "react";
-import { Command } from "lucide-react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 
 import type { CanvasContextMenu as CanvasContextMenuState } from "./canvas-media";
+import { flyoutMenuItemClass } from "./canvas-ui";
+
+export type CanvasContextMenuItem = {
+  label: string;
+  shortcut?: string;
+  disabled?: boolean;
+  divider?: boolean;
+  onSelect: () => void;
+};
 
 type CanvasContextMenuProps = {
   menu: CanvasContextMenuState;
   menuRef: RefObject<HTMLDivElement | null>;
-  onPaste: () => void;
+  getItems: (menu: CanvasContextMenuState) => CanvasContextMenuItem[];
+  onClose: () => void;
 };
 
-export default function CanvasContextMenu({
-  menu,
-  menuRef,
-  onPaste,
-}: CanvasContextMenuProps) {
+export default function CanvasContextMenu({ menu, menuRef, getItems, onClose }: CanvasContextMenuProps) {
+  const items = getItems(menu);
+  const [position, setPosition] = useState({ left: menu.left, top: menu.top });
+
+  useLayoutEffect(() => {
+    const element = menuRef.current;
+    if (!element) return;
+    const gutter = 8;
+    setPosition({
+      left: Math.max(gutter, Math.min(menu.left, window.innerWidth - element.offsetWidth - gutter)),
+      top: Math.max(gutter, Math.min(menu.top, window.innerHeight - element.offsetHeight - gutter)),
+    });
+  }, [menu, menuRef]);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", closeOnEscape, true);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape, true);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+
   return (
     <div
       ref={menuRef}
       data-canvas-context-menu
       role="menu"
-      aria-label="Canvas context menu"
+      aria-label={menu.layerKey ? "Layer context menu" : "Canvas context menu"}
       onClick={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
-      className="absolute z-50 w-36 rounded-lg border border-black/10 bg-white p-1 text-black shadow-xl"
-      style={{
-        left: menu.left,
-        top: menu.top,
-      }}
+      className="fixed z-[80] flex min-w-44 flex-col gap-0.5 rounded-xl bg-[#333] p-1 text-white shadow-2xl"
+      style={position}
     >
-      <button
-        type="button"
-        role="menuitem"
-        onClick={onPaste}
-        autoFocus
-        className="flex h-7 w-full items-center justify-between rounded-md px-2 text-left text-xs font-semibold transition-colors hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"
-      >
-        <span>Paste</span>
-        <span className="text-xs flex gap-1 items-center font-semibold mute">
-          <Command size={12} className="stroke-[3px]" /> V
-        </span>
-      </button>
+      {items.map((item) => (
+        <div key={item.label} role="none" className="contents">
+          {item.divider && <span role="separator" className="mx-1 my-0.5 h-px bg-white/10" />}
+          <button
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+            className={`${flyoutMenuItemClass} justify-between text-left outline-none focus-visible:bg-white/10`}
+          >
+            <span>{item.label}</span>
+            {item.shortcut && <span className="ml-4 text-white/50">{item.shortcut}</span>}
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

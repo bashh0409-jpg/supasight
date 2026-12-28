@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { getAiModel } from "@/lib/ai/models";
+import type { CanvasAppearanceUpdate } from "@/lib/canvas-appearance";
 import type {
   AgentCanvasChange,
   AgentCanvasContext,
@@ -18,10 +19,22 @@ import { useAgentConversation } from "./sidebar/use-agent-conversation";
 import { useAgentRun } from "./sidebar/use-agent-run";
 import { useAgentSession } from "./sidebar/use-agent-session";
 import type {
+  LayerDrop,
   LayoutSettings,
   LayoutSettingsUpdate,
+  AppearanceSettings,
+  AutoLayoutAction,
+  AutoLayoutSettings,
+  PositionAction,
+  PositionSettings,
   SidebarSearchResult,
 } from "./sidebar/types";
+import type {
+  CanvasTextDecorations,
+  CanvasTextRunField,
+  CanvasTextTypography,
+  CanvasTextTypographyUpdate,
+} from "@/lib/canvas-text";
 import { X } from "lucide-react";
 
 type SidebarProps = {
@@ -51,13 +64,30 @@ type SidebarProps = {
   selectedLayerKey: string | null;
   folderName: string;
   canRenameCanvasItems: boolean;
-  onSelectSearchResult: (key: string) => void;
+  onSelectSearchResult: (key: string, additive?: boolean) => void;
+  selectedLayerKeys?: string[];
+  selectedPosition: PositionSettings | null;
+  onPositionAction: (action: PositionAction) => void;
+  selectedAppearance: AppearanceSettings | null;
+  onUpdateAppearance: (update: CanvasAppearanceUpdate) => void;
+  selectedAutoLayout: AutoLayoutSettings | null;
+  onAutoLayoutAction: (action: AutoLayoutAction) => void;
   onRenameFolder: (name: string) => void;
   onRenameLayer: (key: string, name: string) => void;
+  onToggleLayerLock: (key: string) => void;
+  onToggleLayerVisibility: (key: string) => void;
+  onLayerContextMenu: (key: string, x: number, y: number) => void;
+  onMoveLayers: (keys: string[], drop: LayerDrop) => void;
+  isSelectionLocked: boolean;
   selectedLayout: LayoutSettings | null;
   canvasColors: string[];
   onUpdateLayout: (update: LayoutSettingsUpdate) => void;
   onCommitLayout: () => void;
+  selectedTypography: CanvasTextTypography | null;
+  mixedTypography?: CanvasTextRunField[];
+  sharedDecorations?: CanvasTextDecorations;
+  onUpdateTypography: (update: CanvasTextTypographyUpdate) => void;
+  onPreviewTypography?: (update: CanvasTextTypographyUpdate | null) => void;
 };
 
 type SidebarTab = "agent" | "layers" | "export" | "styles";
@@ -82,18 +112,34 @@ export default function Sidebar({
   folderName,
   canRenameCanvasItems,
   onSelectSearchResult,
+  selectedLayerKeys,
+  selectedPosition,
+  onPositionAction,
+  selectedAppearance,
+  onUpdateAppearance,
+  selectedAutoLayout,
+  onAutoLayoutAction,
   onRenameFolder,
   onRenameLayer,
+  onToggleLayerLock,
+  onToggleLayerVisibility,
+  onLayerContextMenu,
+  onMoveLayers,
+  isSelectionLocked,
   selectedLayout,
   canvasColors,
   onUpdateLayout,
   onCommitLayout,
+  selectedTypography,
+  mixedTypography,
+  sharedDecorations,
+  onUpdateTypography,
+  onPreviewTypography,
 }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<SidebarTab>("agent");
   const [isBlankPanelOpen, setIsBlankPanelOpen] = useState(false);
 
   const conversation = useAgentConversation(projectId);
-  const { messages } = conversation;
   const agentRun = useAgentRun("/api/ai");
   const session = useAgentSession({
     projectId,
@@ -134,6 +180,7 @@ export default function Sidebar({
                 key={tab.id}
                 type="button"
                 aria-pressed={activeTab === tab.id}
+                data-canvas-text-styles={tab.id === "styles" ? "" : undefined}
                 className={`flex h-6 items-center  font-semibold font-mono  uppercase justify-center rounded px-2 transition-colors duration-200 ${
                   activeTab === tab.id
                     ? "bg-white/10 text-white"
@@ -168,12 +215,16 @@ export default function Sidebar({
           ) : (
             <>
               <ConversationPanel
-                messages={messages}
-                runId={agentRun.runId}
-                status={agentRun.status}
-                steps={agentRun.steps}
-                error={agentRun.error}
-                onStop={agentRun.stop}
+                messages={session.visibleMessages}
+                runId={session.outgoing?.message.id ?? agentRun.runId}
+                status={session.outgoing ? "running" : agentRun.status}
+                steps={session.outgoing?.steps ?? agentRun.steps}
+                error={session.outgoing ? undefined : agentRun.error}
+                onStop={
+                  session.outgoing
+                    ? () => void session.handlePromptAction()
+                    : agentRun.stop
+                }
                 modelLabel={getAiModel(session.selectedModelId)?.label ?? "AI"}
                 canEditMessages={session.canEditMessages}
                 canRetryMessages={session.canRetryMessages}
@@ -188,6 +239,10 @@ export default function Sidebar({
                 }
                 onRetryMessage={(messageId) =>
                   void session.handleRetryMessage(messageId)
+                }
+                canAnswerQuestions={session.canAnswerQuestions}
+                onAnswerQuestions={(messageId, reply) =>
+                  void session.handleAnswerQuestions(messageId, reply)
                 }
                 canRestoreCheckpoints={
                   session.canRetryMessages && !session.isApplyingAgentChanges
@@ -257,10 +312,30 @@ export default function Sidebar({
         {/* Styles */}
         {activeTab === "styles" && (
           <StylesPanel
+            isLocked={isSelectionLocked}
+            onUnlock={
+              selectedLayerKey &&
+              (selectedLayerKeys?.length ?? 1) === 1 &&
+              layerItems.some((layer) => layer.key === selectedLayerKey && layer.locked)
+                ? () => onToggleLayerLock(selectedLayerKey)
+                : undefined
+            }
             selectedLayout={selectedLayout}
             canvasColors={canvasColors}
             onUpdateLayout={onUpdateLayout}
             onCommitLayout={onCommitLayout}
+            selectedPosition={selectedPosition}
+            onPositionAction={onPositionAction}
+            selectedAppearance={selectedAppearance}
+            onUpdateAppearance={onUpdateAppearance}
+            selectedAutoLayout={selectedAutoLayout}
+            onAutoLayoutAction={onAutoLayoutAction}
+            selectedTypography={selectedTypography}
+            mixedTypography={mixedTypography}
+            sharedDecorations={sharedDecorations}
+            selectedLayerKey={selectedLayerKey}
+            onUpdateTypography={onUpdateTypography}
+            onPreviewTypography={onPreviewTypography}
           />
         )}
 
@@ -281,8 +356,13 @@ export default function Sidebar({
             layerItems={layerItems}
             onSearchQueryChange={onSearchQueryChange}
             onSelectSearchResult={onSelectSearchResult}
+            selectedLayerKeys={selectedLayerKeys}
             onRenameFolder={onRenameFolder}
             onRenameLayer={onRenameLayer}
+            onToggleLayerLock={onToggleLayerLock}
+            onToggleLayerVisibility={onToggleLayerVisibility}
+            onLayerContextMenu={onLayerContextMenu}
+            onMoveLayers={onMoveLayers}
             searchQuery={searchQuery}
             searchResults={searchResults}
             selectedLayerKey={selectedLayerKey}

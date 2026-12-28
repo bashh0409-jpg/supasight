@@ -1,5 +1,52 @@
 "use client";
 
+import { Lasso } from "lucide-react";
+import type { CanvasLassoTarget } from "@/lib/canvas-lasso";
+
+import {
+  canvasLocalToWorld,
+  canvasWorldToLocal,
+  normalizeCanvasLayerTransform,
+  withCanvasLayerTransform,
+  type CanvasLayerTransform,
+  type CanvasLayoutLayer,
+} from "@/lib/canvas-layout";
+import {
+  normalizeCanvasAutoLayoutItem,
+  withCanvasAutoLayoutItem,
+  type CanvasAutoLayoutItem,
+} from "@/lib/canvas-auto-layout";
+import {
+  normalizeCanvasShapeRecords,
+  type CanvasTextShape,
+} from "./canvas-text";
+import type { CanvasClipboard } from "./canvas-clipboard";
+import {
+  getCanvasAppearanceItem,
+  normalizeCanvasColor,
+  withCanvasAppearance,
+  type CanvasAppearanceItem,
+} from "@/lib/canvas-appearance";
+import {
+  normalizeCanvasDrawing,
+  normalizeCanvasNote,
+  type CanvasDrawingShape,
+  type CanvasNoteShape,
+  type CanvasPoint,
+} from "@/lib/canvas-drawing";
+import { normalizeCanvasNoteTypography } from "./canvas-note";
+
+export {
+  DEFAULT_CANVAS_TEXT_FONT_SIZE,
+  DEFAULT_CANVAS_TEXT_HEIGHT,
+  DEFAULT_CANVAS_TEXT_WIDTH,
+  MAX_CANVAS_TEXT_LENGTH,
+  MIN_CANVAS_TEXT_HEIGHT,
+  getCanvasTextTitle,
+  normalizeCanvasTextShape,
+  type CanvasTextShape,
+} from "./canvas-text";
+
 export const iconClass = "stroke-[1.5]  text-white";
 
 export const tools = [
@@ -22,6 +69,10 @@ export const tools = [
         />
       </svg>
     ),
+  },
+  {
+    label: "Lasso",
+    icon: <Lasso width="70%" height="70%" strokeWidth={2} />,
   },
   {
     label: "Image",
@@ -60,6 +111,26 @@ export const tools = [
         <circle cx="12" cy="12" r="10" />
         <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
         <path d="M2 12h20" />
+      </svg>
+    ),
+  },
+  {
+    label: "Text",
+    icon: (
+      <svg
+        width="70%"
+        height="70%"
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          d="M4 7C4 6.06812 4 5.60218 4.15224 5.23463C4.35523 4.74458 4.74458 4.35523 5.23463 4.15224C5.60218 4 6.06812 4 7 4H17C17.9319 4 18.3978 4 18.7654 4.15224C19.2554 4.35523 19.6448 4.74458 19.8478 5.23463C20 5.60218 20 6.06812 20 7M9 20H15M12 4V20"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
     ),
   },
@@ -257,10 +328,31 @@ export const shapes = [
 
 export type CanvasShapeKind = (typeof shapes)[number]["label"];
 
-export type CanvasShape =
+export type CanvasLayerLock = { locked?: boolean; hidden?: boolean };
+
+export function normalizeCanvasLayerLock(value: unknown): CanvasLayerLock {
+  if (typeof value !== "object" || value === null) return {};
+  const source = value as CanvasLayerLock;
+  return {
+    ...(source.locked === true ? { locked: true } : {}),
+    ...(source.hidden === true ? { hidden: true } : {}),
+  };
+}
+
+export function hasCanvasLayerLockChanged(left: CanvasLayerLock, right: CanvasLayerLock) {
+  return Boolean(left.locked) !== Boolean(right.locked) || Boolean(left.hidden) !== Boolean(right.hidden);
+}
+
+export const DEFAULT_CANVAS_SHAPE_SIZE = 120;
+
+export type CanvasShape = CanvasLayerTransform & CanvasAutoLayoutItem & CanvasLayerLock & CanvasAppearanceItem & (
   | {
       id: number;
       kind: CanvasShapeKind;
+      width: number;
+      height: number;
+      fill?: string;
+      aspectLocked?: boolean;
       x: number;
       y: number;
     }
@@ -282,9 +374,19 @@ export type CanvasShape =
       x: number;
       y: number;
       url: string;
-    };
+    }
+  | CanvasTextShape
+  | CanvasDrawingShape
+  | CanvasNoteShape
+);
 
-export type CanvasImage = {
+export type CanvasBasicShape = Extract<CanvasShape, { kind: CanvasShapeKind }>;
+
+export function isCanvasBasicShape(shape: CanvasShape): shape is CanvasBasicShape {
+  return shapes.some(({ label }) => label === shape.kind);
+}
+
+export type CanvasImage = CanvasLayerTransform & CanvasAutoLayoutItem & CanvasLayerLock & CanvasAppearanceItem & {
   id: string;
   storageProvider: "supabase" | "r2";
   storagePath: string | null;
@@ -305,9 +407,12 @@ export type CanvasImage = {
 export type CanvasSearchResult = {
   key: string;
   parentKey?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  flowIndex?: number;
   itemId: string;
   itemType: "image" | "shape";
-  category: "Image" | "Video" | "Link" | "Shape" | "Frame";
+  category: "Image" | "Video" | "Link" | "Shape" | "Frame" | "Text" | "Drawing" | "Note";
   title: string;
   detail: string;
   searchableText: string;
@@ -344,6 +449,7 @@ export type CanvasImageRow = {
   width?: number | null;
   height?: number | null;
   aspect_locked?: boolean;
+  layer_transform?: unknown;
   created_at: string;
 };
 
@@ -401,8 +507,13 @@ export function getCanvasResizeBounds(
   clientX: number,
   clientY: number,
 ) {
-  const deltaX = (clientX - drag.startX) / drag.startZoom;
-  const deltaY = (clientY - drag.startY) / drag.startZoom;
+  const transform = { x: 0, y: 0, ...drag.transform };
+  const localDelta = canvasWorldToLocal(transform, {
+    x: (clientX - drag.startX) / drag.startZoom,
+    y: (clientY - drag.startY) / drag.startZoom,
+  });
+  const deltaX = localDelta.x;
+  const deltaY = localDelta.y;
   const horizontalDirection = drag.handle.includes("w")
     ? -1
     : drag.handle.includes("e")
@@ -465,13 +576,13 @@ export function getCanvasResizeBounds(
     height = Math.max(1, Math.round(height));
   }
 
+  const offset = canvasLocalToWorld(transform, {
+    x: (horizontalDirection * (width - drag.width)) / 2,
+    y: (verticalDirection * (height - drag.height)) / 2,
+  });
   return {
-    x:
-      drag.itemX +
-      (horizontalDirection * (width - drag.width)) / 2,
-    y:
-      drag.itemY +
-      (verticalDirection * (height - drag.height)) / 2,
+    x: drag.itemX + offset.x,
+    y: drag.itemY + offset.y,
     width,
     height,
   };
@@ -506,10 +617,14 @@ export function normalizeCanvasItemOrder(
 }
 
 export const CANVAS_IMAGE_COLUMNS =
-  "id, storage_path, storage_provider, source_url, file_name, mime_type, file_size, x, y, width, height, aspect_locked, created_at";
+  "id, storage_path, storage_provider, source_url, file_name, mime_type, file_size, x, y, width, height, aspect_locked, layer_transform, created_at";
 
 export function toCanvasImage(row: CanvasImageRow, signedUrl: string): CanvasImage {
   return {
+    ...normalizeCanvasLayerTransform(row.layer_transform),
+    ...normalizeCanvasAutoLayoutItem(row.layer_transform, false),
+    ...normalizeCanvasLayerLock(row.layer_transform),
+    ...getCanvasAppearanceItem(row.layer_transform),
     id: row.id,
     storageProvider: row.storage_provider,
     storagePath: row.storage_path,
@@ -541,6 +656,12 @@ export function toCanvasImageRow(image: CanvasImage) {
     width: image.width,
     height: image.height,
     aspect_locked: image.aspectLocked,
+    layer_transform: {
+      ...normalizeCanvasLayerTransform(image),
+      ...normalizeCanvasAutoLayoutItem(image, false),
+      ...normalizeCanvasLayerLock(image),
+      ...getCanvasAppearanceItem(image),
+    },
     created_at: image.createdAt,
   };
 }
@@ -557,31 +678,125 @@ export function normalizeCanvasSearchText(value: string) {
     .toLowerCase();
 }
 
+export function getCanvasShapeBoxSize(shape: CanvasShape) {
+  if (isCanvasResizableShape(shape)) {
+    return { width: shape.width, height: shape.height };
+  }
+  if (shape.kind === "Link") return { width: 256, height: 64 };
+  return { width: 120, height: 120 };
+}
+
+export function normalizeCanvasShapes(value: unknown): CanvasShape[] {
+  const records = normalizeCanvasShapeRecords(value);
+  const sources = new Map<unknown, unknown>();
+  if (Array.isArray(value)) {
+    for (const candidate of value) {
+      if (candidate && typeof candidate === "object" && !sources.has(candidate.id)) {
+        sources.set(candidate.id, candidate);
+      }
+    }
+  }
+  return records.flatMap((record): CanvasShape[] => {
+    const source = sources.get(record.id);
+    const base =
+      record.kind === "Drawing"
+        ? normalizeCanvasDrawing(record as Record<string, unknown>)
+        : record.kind === "Note"
+          ? normalizeCanvasNoteTypography(
+              normalizeCanvasNote(record as Record<string, unknown>),
+              record as Record<string, unknown>,
+            )
+          : record;
+    if (!base) return [];
+    const shape = withCanvasLayerTransform(
+      base as CanvasShape,
+      normalizeCanvasLayerTransform(source),
+    );
+    const isFrame = shape.kind === "Frame";
+    const normalized: CanvasShape = {
+      ...withCanvasAutoLayoutItem(
+        shape,
+        normalizeCanvasAutoLayoutItem(source, isFrame),
+        isFrame,
+      ),
+      ...normalizeCanvasLayerLock(source),
+    };
+    if (isCanvasBasicShape(normalized)) {
+      const size = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value) && value >= 1
+          ? value
+          : DEFAULT_CANVAS_SHAPE_SIZE;
+      const basic = withCanvasAppearance(
+        { ...normalized, width: size(normalized.width), height: size(normalized.height) },
+        normalized.appearance,
+      );
+      const fill = normalizeCanvasColor(basic.fill);
+      if (fill) basic.fill = fill;
+      else delete basic.fill;
+      return [basic];
+    }
+    if (normalized.kind === "Drawing" || normalized.kind === "Note") {
+      return [withCanvasAppearance(normalized, (source as CanvasAppearanceItem | undefined)?.appearance)];
+    }
+    return [isFrame ? withCanvasAppearance(normalized, normalized.appearance) : normalized];
+  });
+}
+
+export type CanvasResizableShape = Extract<
+  CanvasShape,
+  { width: number; height: number }
+>;
+
+export function isCanvasResizableShape(
+  shape: CanvasShape,
+): shape is CanvasResizableShape {
+  return (
+    "width" in shape &&
+    "height" in shape &&
+    typeof shape.width === "number" &&
+    typeof shape.height === "number"
+  );
+}
+
+// Every movable canvas item carries this so it gets alignment guides and spacing.
+export type CanvasMoveAlignment = {
+  itemBounds: CanvasAlignmentBounds;
+  alignmentTargets: CanvasAlignmentBounds[];
+  initialParentId: number | null;
+  layoutBefore?: CanvasSnapshot;
+  duplicate?: boolean;
+  duplicateDrag?: {
+    before: CanvasSnapshot;
+    selection: string[];
+    value: CanvasClipboard;
+    imageSources: Map<string, CanvasImage>;
+    names: Record<string, string>;
+  };
+};
+
 export type CanvasDrag = {
   pointerId: number;
   startX: number;
   startY: number;
 } & (
   | { kind: "pan"; panX: number; panY: number }
-  | {
+  | (CanvasMoveAlignment & {
       kind: "shape";
       shapeId: number;
       shapeX: number;
       shapeY: number;
       nestedShapePositions: { id: number; x: number; y: number }[];
       nestedImagePositions: { id: string; x: number; y: number }[];
-    }
-  | {
+    })
+  | (CanvasMoveAlignment & {
       kind: "image";
       imageId: string;
       imageX: number;
       imageY: number;
-      imageBounds: CanvasAlignmentBounds;
-      alignmentTargets: CanvasAlignmentBounds[];
-    }
+    })
   | {
       kind: "resize";
-      itemType: "frame" | "image";
+      itemType: "shape" | "image";
       itemId: string;
       handle: CanvasResizeHandle;
       itemX: number;
@@ -594,8 +809,32 @@ export type CanvasDrag = {
       initialWidth: number | null;
       initialHeight: number | null;
       aspectLocked: boolean;
+      initialAutoHeight?: boolean;
+      transform?: CanvasLayerTransform;
+      before?: CanvasSnapshot;
+      layout?: CanvasLayoutLayer[];
     }
+  | (CanvasMoveAlignment & {
+      kind: "group";
+      clickedKey: string;
+      groupX: number;
+      groupY: number;
+      movedKeys: string[];
+      keys: string[];
+      before: CanvasSnapshot;
+    })
   | { kind: "frame"; startPosition: { x: number; y: number } }
+  | { kind: "draw"; points: CanvasPoint[]; color: string; strokeWidth: number }
+  | { kind: "lasso"; points: CanvasPoint[]; targets: CanvasLassoTarget[]; base: string[] }
+  | { kind: "marquee"; start: CanvasPoint; targets: CanvasLassoTarget[]; base: string[] }
+  | {
+      kind: "point";
+      shape: CanvasShape & CanvasDrawingShape;
+      index: number;
+      handles: number[];
+      startZoom: number;
+      before: CanvasSnapshot;
+    }
 );
 
 export type CanvasResizeHandle =
@@ -637,11 +876,10 @@ export function isCanvasPointInsideFrame(
   point: { x: number; y: number },
   frame: Extract<CanvasShape, { kind: "Frame" }>,
 ) {
+  const local = canvasWorldToLocal(frame, point);
   return (
-    point.x >= frame.x - frame.width / 2 &&
-    point.x <= frame.x + frame.width / 2 &&
-    point.y >= frame.y - frame.height / 2 &&
-    point.y <= frame.y + frame.height / 2
+    Math.abs(local.x) <= frame.width / 2 &&
+    Math.abs(local.y) <= frame.height / 2
   );
 }
 
@@ -649,14 +887,26 @@ export function isCanvasFrameInsideFrame(
   child: Extract<CanvasShape, { kind: "Frame" }>,
   parent: Extract<CanvasShape, { kind: "Frame" }>,
 ) {
-  return (
-    parent.id !== child.id &&
-    parent.width * parent.height > child.width * child.height &&
-    child.x - child.width / 2 >= parent.x - parent.width / 2 &&
-    child.x + child.width / 2 <= parent.x + parent.width / 2 &&
-    child.y - child.height / 2 >= parent.y - parent.height / 2 &&
-    child.y + child.height / 2 <= parent.y + parent.height / 2
-  );
+  if (
+    parent.id === child.id ||
+    parent.width * parent.height <= child.width * child.height
+  ) {
+    return false;
+  }
+  const w = child.width / 2;
+  const h = child.height / 2;
+  return [
+    { x: -w, y: -h },
+    { x: w, y: -h },
+    { x: w, y: h },
+    { x: -w, y: h },
+  ].every((corner) => {
+    const local = canvasWorldToLocal(parent, canvasLocalToWorld(child, corner));
+    return (
+      Math.abs(local.x) <= parent.width / 2 + 0.01 &&
+      Math.abs(local.y) <= parent.height / 2 + 0.01
+    );
+  });
 }
 
 export function initializeCanvasFrameChildren(
@@ -740,6 +990,40 @@ export function getCanvasFrameParentMap(shapes: CanvasShape[]) {
     }
   }
   return parents;
+}
+
+// Locked layers and everything inside a locked frame.
+export function getLockedCanvasItemKeys(shapes: CanvasShape[], images: CanvasImage[]) {
+  const locked = new Set<string>();
+  for (const shape of shapes) {
+    if (!shape.locked) continue;
+    const key = `shape:${shape.id}`;
+    locked.add(key);
+    if (shape.kind === "Frame") {
+      for (const child of getCanvasDescendantItemKeys(shapes, key)) locked.add(child);
+    }
+  }
+  for (const image of images) {
+    if (image.locked) locked.add(`image:${image.id}`);
+  }
+  return locked;
+}
+
+// Hidden layers and everything inside a hidden frame.
+export function getHiddenCanvasItemKeys(shapes: CanvasShape[], images: CanvasImage[]) {
+  const hidden = new Set<string>();
+  for (const shape of shapes) {
+    if (!shape.hidden) continue;
+    const key = `shape:${shape.id}`;
+    hidden.add(key);
+    if (shape.kind === "Frame") {
+      for (const child of getCanvasDescendantItemKeys(shapes, key)) hidden.add(child);
+    }
+  }
+  for (const image of images) {
+    if (image.hidden) hidden.add(`image:${image.id}`);
+  }
+  return hidden;
 }
 
 export function getCanvasDescendantItemKeys(

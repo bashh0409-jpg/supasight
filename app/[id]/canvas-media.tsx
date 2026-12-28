@@ -54,6 +54,7 @@ export type CanvasContextMenu = {
   left: number;
   top: number;
   position: { x: number; y: number };
+  layerKey?: string;
 };
 
 export function isProjectId(value: string | null): value is string {
@@ -841,6 +842,33 @@ type CanvasStateSaveParams = {
 
 // Saves the canvas state and returns its new revision. With an access token,
 // sends a keepalive request directly so the save survives the tab closing.
+export async function sendCanvasImageSave(
+  params: { target_project_id: string; upsert_images: unknown[]; delete_image_ids: string[] },
+  keepaliveAccessToken: string | null,
+) {
+  const body = JSON.stringify(params);
+  if (!keepaliveAccessToken || new Blob([body]).size > CANVAS_STATE_KEEPALIVE_MAX_BYTES) {
+    const { error } = await createBrowserSupabaseClient().rpc("apply_canvas_image_changes", params);
+    if (error) throw error;
+    return;
+  }
+  const { url, publishableKey } = getSupabaseConfig();
+  const response = await fetch(`${url}/rest/v1/rpc/apply_canvas_image_changes`, {
+    method: "POST",
+    keepalive: true,
+    headers: {
+      apikey: publishableKey,
+      Authorization: `Bearer ${keepaliveAccessToken}`,
+      "Content-Type": "application/json",
+    },
+    body,
+  });
+  if (!response.ok) {
+    const result: unknown = await response.json().catch(() => null);
+    throw isRecord(result) ? result : new Error(`Could not save these images (HTTP ${response.status}).`);
+  }
+}
+
 export async function sendCanvasStateSave(
   params: CanvasStateSaveParams,
   keepaliveAccessToken: string | null,
@@ -927,7 +955,7 @@ export function getMissingCanvasImageColumns(error: unknown) {
   const { code, message } = getCanvasErrorDetails(error);
   if (!["42703", "PGRST204"].includes(code)) return [];
   const lowerMessage = message.toLowerCase();
-  return ["source_url", "width", "height", "aspect_locked"].filter((column) =>
+  return ["source_url", "width", "height", "aspect_locked", "layer_transform"].filter((column) =>
     lowerMessage.includes(column),
   );
 }
@@ -1066,6 +1094,8 @@ const CANVAS_IMAGE_DETAILS_MIGRATION =
   "supabase/migrations/20261213114000_canvas_image_details.sql";
 export const CANVAS_IMAGE_LAYOUT_MIGRATION =
   "supabase/migrations/20261217183000_canvas_image_layout.sql";
+export const CANVAS_IMAGE_TRANSFORM_MIGRATION =
+  "supabase/migrations/20261228090000_canvas_image_transform.sql";
 const CANVAS_VIDEO_MIGRATION =
   "supabase/migrations/20261213160000_canvas_video_media.sql";
 const CANVAS_MEDIA_R2_MIGRATION =

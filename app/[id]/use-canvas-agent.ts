@@ -1,5 +1,10 @@
 "use client";
 
+import { hasCanvasAppearanceChanged } from "@/lib/canvas-appearance";
+import { getCanvasNoteTitle } from "@/lib/canvas-drawing";
+
+import { hasCanvasAutoLayoutItemChanged } from "@/lib/canvas-auto-layout";
+
 import type { RefObject } from "react";
 
 import type {
@@ -8,11 +13,25 @@ import type {
   AgentCanvasItemContext,
   AgentGeneratedImage,
 } from "../../lib/ai/types";
+import {
+  hasCanvasLayerTransformChanged,
+  isCanvasLayerTransformed,
+  resizeCanvasFrame,
+} from "@/lib/canvas-layout";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
+import { MAX_AGENT_CONTEXT_TEXT_LENGTH, validateAgentModelResult } from "../../lib/ai/validation";
+import { applyCanvasAgentEdits, toAgentAutoLayout, toAgentTypography } from "./canvas-agent-edits";
+import { applyCanvasAutoLayout } from "./canvas-auto-layout-engine";
+import {
+  applyCanvasLayoutLayers,
+  toCanvasLayoutLayers,
+} from "./canvas-layout-adapter";
 import {
   getCanvasDescendantItemKeys,
   getCanvasFrameParentMap,
   isCanvasPointInsideFrame,
+  getCanvasShapeBoxSize,
+  getCanvasTextTitle,
   normalizeCanvasItemOrder,
   reparentCanvasItems,
   toCanvasImageRow,
@@ -20,6 +39,10 @@ import {
   type CanvasImage,
   type CanvasShape,
   type CanvasSnapshot,
+  getLockedCanvasItemKeys,
+  getHiddenCanvasItemKeys,
+  hasCanvasLayerLockChanged,
+  isCanvasResizableShape,
 } from "./canvas-model";
 import {
   CANVAS_MEDIA_PARALLEL_TRANSFERS,
@@ -48,6 +71,7 @@ type UseCanvasAgentOptions = {
   canvasWorldRef: RefObject<HTMLDivElement | null>;
   canvasZoomRef: RefObject<number>;
   canvasItemOrderRef: RefObject<string[]>;
+  canvasShapeIdRef: RefObject<number>;
   canvasImagesRef: RefObject<CanvasImage[]>;
   deletingCanvasImageIdsRef: RefObject<Set<string>>;
   applyingCanvasHistoryRef: RefObject<boolean>;
@@ -92,6 +116,7 @@ export function useCanvasAgent({
   canvasWorldRef,
   canvasZoomRef,
   canvasItemOrderRef,
+  canvasShapeIdRef,
   canvasImagesRef,
   deletingCanvasImageIdsRef,
   applyingCanvasHistoryRef,
@@ -116,6 +141,13 @@ export function useCanvasAgent({
   setIsApplyingCanvasHistory,
   setCanvasError,
 }: UseCanvasAgentOptions) {
+  function videoDuration(world: HTMLDivElement | null, id: string | undefined) {
+    if (!id) return {};
+    const video = world?.querySelector<HTMLVideoElement>(`[data-canvas-image-id="${CSS.escape(id)}"] video`);
+    const duration = video?.duration;
+    return duration && Number.isFinite(duration) && duration > 0 ? { duration: Math.round(duration * 100) / 100 } : {};
+  }
+
   function getCanvasAgentContext(
     includeWholeCanvas = false,
   ): AgentCanvasContext {
@@ -145,7 +177,10 @@ export function useCanvasAgent({
           : [];
     const canEditProject =
       !isProjectId(projectId) || canvasEditableProjectId === projectId;
+    const lockedKeys = getLockedCanvasItemKeys(snapshot.shapes, snapshot.images);
+    const hiddenKeys = getHiddenCanvasItemKeys(snapshot.shapes, snapshot.images);
     const items = keys.flatMap((key): AgentCanvasItemContext[] => {
+      if (hiddenKeys.has(key) && key !== selectedKey) return [];
       const image = snapshot.images.find((item) => `image:${item.id}` === key);
       const shape = snapshot.shapes.find((item) => `shape:${item.id}` === key);
       if (!image && !shape) return [];
@@ -159,20 +194,28 @@ export function useCanvasAgent({
       );
       const rect = element?.getBoundingClientRect();
       const zoom = Math.max(canvasZoomRef.current, MIN_CANVAS_ZOOM);
+      const transformed = isCanvasLayerTransformed(image ?? shape ?? {});
       const measuredWidth =
-        rect && rect.width > 0 ? rect.width / zoom : undefined;
+        rect && rect.width > 0
+          ? transformed
+            ? element?.offsetWidth
+            : rect.width / zoom
+          : undefined;
       const measuredHeight =
-        rect && rect.height > 0 ? rect.height / zoom : undefined;
+        rect && rect.height > 0
+          ? transformed
+            ? element?.offsetHeight
+            : rect.height / zoom
+          : undefined;
+      const fallbackSize = shape ? getCanvasShapeBoxSize(shape) : null;
       const width =
-        shape?.kind === "Frame"
+        shape && isCanvasResizableShape(shape)
           ? shape.width
-          : image?.width ?? measuredWidth ??
-            (shape?.kind === "Link" ? 256 : 120);
+          : image?.width ?? measuredWidth ?? fallbackSize?.width ?? 120;
       const height =
-        shape?.kind === "Frame"
+        shape && isCanvasResizableShape(shape)
           ? shape.height
-          : image?.height ?? measuredHeight ??
-            (shape?.kind === "Link" ? 64 : 120);
+          : image?.height ?? measuredHeight ?? fallbackSize?.height ?? 120;
       const kind = image
         ? image.mimeType && isCanvasVideoType(image.mimeType)
           ? "video"
@@ -181,7 +224,9 @@ export function useCanvasAgent({
           ? "frame"
           : shape?.kind === "Link"
             ? "link"
-            : "shape";
+            : shape?.kind === "Text"
+              ? "text"
+              : "shape";
 
       return [
         {
@@ -194,18 +239,47 @@ export function useCanvasAgent({
                 ? shape.name
                 : shape?.kind === "Link"
                   ? "Link"
-                  : (shape?.kind ?? "Canvas item")),
+                  : shape?.kind === "Text"
+                    ? getCanvasTextTitle(shape.text)
+                    : shape?.kind === "Note"
+                      ? getCanvasNoteTitle(shape.text)
+                      : shape?.kind === "Drawing"
+                        ? (shape.path === "closed" ? "Shape" : "Drawing")
+                        : (shape?.kind ?? "Canvas item")),
           kind,
           x: image?.x ?? shape?.x ?? 0,
           y: image?.y ?? shape?.y ?? 0,
           width,
           height,
-          ...(shape?.kind === "Frame"
+          ...(shape?.kind === "Frame" && /^#[\da-f]{6}$/i.test(shape.fill ?? "#ffffff")
             ? { fill: shape.fill ?? "#ffffff" }
             : {}),
           editable:
             canEditProject &&
+            !lockedKeys.has(key) &&
             !(selectedFrame && key === selectedKey),
+          ...(selectedFrame && key === selectedKey && canEditProject && !lockedKeys.has(key)
+            ? { styleEditable: true }
+            : {}),
+          ...(parentByKey.has(key) ? { parentKey: parentByKey.get(key)! } : {}),
+          ...(shape?.kind === "Text"
+            ? { text: shape.text.slice(0, MAX_AGENT_CONTEXT_TEXT_LENGTH), typography: toAgentTypography(shape) }
+            : {}),
+          ...(shape?.kind === "Frame" && shape.autoLayout ? { autoLayout: toAgentAutoLayout(shape.autoLayout) } : {}),
+          ...(image?.appearance?.crop ? { crop: image.appearance.crop } : {}),
+          ...(image?.appearance?.grade ? { grade: image.appearance.grade } : {}),
+          ...(() => {
+            const clip = image?.appearance?.video;
+            if (!clip) return {};
+            const video = {
+              ...(clip.start !== undefined ? { start: clip.start } : {}),
+              ...(clip.end !== undefined ? { end: clip.end } : {}),
+              ...(clip.speed !== undefined ? { speed: clip.speed } : {}),
+              ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+            };
+            return Object.keys(video).length > 0 ? { video } : {};
+          })(),
+          ...(kind === "video" ? videoDuration(canvasWorldRef.current, image?.id) : {}),
         },
       ];
     });
@@ -214,6 +288,7 @@ export function useCanvasAgent({
       scope: useWholeCanvas ? "canvas" : "selection",
       selectedKey,
       items,
+      ...(canEditProject ? { canCreate: true } : {}),
     };
   }
 
@@ -259,7 +334,10 @@ export function useCanvasAgent({
         current.y !== original.y ||
         current.width !== original.width ||
         current.height !== original.height ||
-        current.fill !== original.fill
+        current.fill !== original.fill ||
+        JSON.stringify(current.crop ?? null) !== JSON.stringify(original.crop ?? null) ||
+        JSON.stringify(current.grade ?? null) !== JSON.stringify(original.grade ?? null) ||
+        JSON.stringify(current.video ?? null) !== JSON.stringify(original.video ?? null)
       ) {
         throw new Error(
           "A canvas item changed while the proposal was being reviewed. Ask the agent again.",
@@ -269,61 +347,29 @@ export function useCanvasAgent({
 
     const allowedItems = new Map(
       originalContext.items
-        .filter((item) => item.editable)
+        .filter((item) => item.editable && currentByKey.get(item.key)?.editable)
         .map((item) => [item.key, item]),
     );
     const changeByKey = new Map<string, AgentCanvasChange>();
-    for (const change of changes) {
-      const target = allowedItems.get(change.targetKey);
-      if (!target || changeByKey.has(change.targetKey)) {
-        throw new Error("The agent proposed a change outside the supplied canvas context.");
-      }
-      if (
-        (change.x !== undefined &&
-          (!Number.isFinite(change.x) || Math.abs(change.x) > 1_000_000)) ||
-        (change.y !== undefined &&
-          (!Number.isFinite(change.y) || Math.abs(change.y) > 1_000_000))
-      ) {
-        throw new Error("The agent proposed an invalid canvas position.");
-      }
-      if (
-        change.width !== undefined &&
-        (change.width < 1 || change.width > 20_000)
-      ) {
-        throw new Error("The agent proposed an invalid canvas width.");
-      }
-      if (
-        change.height !== undefined &&
-        (change.height < 1 || change.height > 20_000)
-      ) {
-        throw new Error("The agent proposed an invalid canvas height.");
-      }
-      if (
-        (change.width !== undefined || change.height !== undefined) &&
-        target.kind !== "image" &&
-        target.kind !== "video" &&
-        target.kind !== "frame"
-      ) {
-        throw new Error("The agent cannot resize this canvas item.");
-      }
-      if (
-        (target.kind === "image" || target.kind === "video") &&
-        (change.width !== undefined || change.height !== undefined) &&
-        (change.width === undefined ||
-          change.height === undefined ||
-          Math.abs(
-            change.width / change.height - target.width / target.height,
-          ) > 0.02)
-      ) {
-        throw new Error("The proposed media size would distort its aspect ratio.");
-      }
-      if (
-        change.fill !== undefined &&
-        (target.kind !== "frame" || !/^#[\da-f]{6}$/i.test(change.fill))
-      ) {
-        throw new Error("The agent proposed an invalid frame color.");
-      }
-      changeByKey.set(change.targetKey, change);
+    if (changes.length > 0) {
+      const validated = validateAgentModelResult(
+        { message: "Proposal", changes: changes.map((change) => Object.fromEntries(Object.entries(change).filter(([key]) => key !== "targetName"))) },
+        {
+          ...currentContext,
+          canCreate: Boolean(originalContext.canCreate && currentContext.canCreate),
+          items: currentContext.items.map((item) => {
+            const original = originalContext.items.find((candidate) => candidate.key === item.key);
+            return {
+              ...item,
+              editable: item.editable && Boolean(original?.editable),
+              styleEditable: Boolean(item.styleEditable && original?.styleEditable),
+            };
+          }),
+        },
+      );
+      validated.changes.forEach((change, index) =>
+        changeByKey.set(change.targetKey, { ...change, targetName: changes[index].targetName }),
+      );
     }
     if (changeByKey.size === 0 && generatedImages.length === 0) {
       throw new Error("There are no proposed canvas changes to apply.");
@@ -435,7 +481,10 @@ export function useCanvasAgent({
           current.y !== original.y ||
           current.width !== original.width ||
           current.height !== original.height ||
-          current.fill !== original.fill
+          current.fill !== original.fill ||
+          JSON.stringify(current.crop ?? null) !== JSON.stringify(original.crop ?? null) ||
+          JSON.stringify(current.grade ?? null) !== JSON.stringify(original.grade ?? null) ||
+          JSON.stringify(current.video ?? null) !== JSON.stringify(original.video ?? null)
         );
       })
     ) {
@@ -507,9 +556,8 @@ export function useCanvasAgent({
         if (
           change &&
           shape.kind !== "Frame" &&
-          (change.width !== undefined ||
-            change.height !== undefined ||
-            change.fill !== undefined)
+          (change.fill !== undefined ||
+            (shape.kind !== "Text" && (change.width !== undefined || change.height !== undefined)))
         ) {
           throw new Error("The agent proposed an unsupported shape change.");
         }
@@ -545,18 +593,54 @@ export function useCanvasAgent({
         }),
         ...uploadedGeneratedImages.map(({ image, file, sourceKey }) => {
           const change = changeByKey.get(sourceKey);
+          const source = before.images.find((candidate) => `image:${candidate.id}` === sourceKey);
+          const sourceBox = currentContext.items.find((item) => item.key === sourceKey);
           return {
             ...image,
             x: change?.x ?? image.x,
             y: change?.y ?? image.y,
-            width: change?.width ?? image.width,
-            height: change?.height ?? image.height,
+            width: change?.width ?? source?.width ?? sourceBox?.width ?? image.width,
+            height: change?.height ?? source?.height ?? sourceBox?.height ?? image.height,
+            ...(source?.appearance ? { appearance: source.appearance } : {}),
             sourceFile: file,
           };
         }),
       ],
       itemOrder: [...before.itemOrder],
     };
+
+    for (const shape of before.shapes) {
+      const key = `shape:${shape.id}`;
+      const change = changeByKey.get(key);
+      if (shape.kind !== "Frame" || !change) continue;
+      const width = change.width ?? shape.width;
+      const height = change.height ?? shape.height;
+      if (width === shape.width && height === shape.height) continue;
+      const layers = toCanvasLayoutLayers(after.shapes, after.images).map(
+        (layer) =>
+          layer.key === key
+            ? { ...layer, width: shape.width, height: shape.height }
+            : layer,
+      );
+      const frame = layers.find((layer) => layer.key === key);
+      if (!frame) continue;
+      const resized = resizeCanvasFrame(layers, key, {
+        x: frame.x,
+        y: frame.y,
+        width,
+        height,
+      }).map((layer, index) =>
+        layer.key !== key && changeByKey.has(layer.key) ? layers[index] : layer,
+      );
+      const next = applyCanvasLayoutLayers(
+        after.shapes,
+        after.images,
+        layers,
+        resized,
+      );
+      after.shapes = next.shapes;
+      after.images = next.images;
+    }
 
     for (const { image, sourceKey } of uploadedGeneratedImages) {
       const imageKey = `image:${image.id}`;
@@ -588,6 +672,26 @@ export function useCanvasAgent({
       }
     }
 
+    const generatedKeys = new Map(
+      uploadedGeneratedImages.map(({ image, sourceKey }) => [sourceKey, `image:${image.id}`]),
+    );
+    const edited = applyCanvasAgentEdits(
+      after,
+      [...changeByKey.values()].map((change) => {
+        const generatedKey = generatedKeys.get(change.targetKey);
+        return generatedKey ? { ...change, targetKey: generatedKey } : change;
+      }),
+      currentContext,
+      () => canvasShapeIdRef.current++,
+    );
+    after.shapes = edited.shapes;
+    after.images = edited.images;
+    after.itemOrder = edited.itemOrder;
+
+    const laidOut = applyCanvasAutoLayout(after.shapes, after.images);
+    after.shapes = laidOut.shapes;
+    after.images = laidOut.images;
+
     applyingCanvasHistoryRef.current = true;
     setIsApplyingCanvasHistory(true);
     setCanvasError(null);
@@ -617,7 +721,8 @@ export function useCanvasAgent({
         beforeImage.y !== image.y ||
         beforeImage.width !== image.width ||
         beforeImage.height !== image.height ||
-        beforeImage.aspectLocked !== image.aspectLocked
+        beforeImage.aspectLocked !== image.aspectLocked ||
+        (hasCanvasLayerTransformChanged(beforeImage, image) || hasCanvasAutoLayoutItemChanged(beforeImage, image) || hasCanvasLayerLockChanged(beforeImage, image) || hasCanvasAppearanceChanged(beforeImage, image))
       );
     });
     if (changedImages.length > 0) {

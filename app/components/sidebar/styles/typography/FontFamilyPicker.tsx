@@ -68,11 +68,16 @@ function getErrorMessage(value: unknown) {
 
 export default function FontFamilyPicker({
   selectedFont,
+  mixed = false,
   onSelectFont,
+  onPreviewFont,
 }: {
   selectedFont: string;
+  mixed?: boolean;
   onSelectFont: (font: GoogleFontMetadata) => void;
+  onPreviewFont?: (font: GoogleFontMetadata | null) => void;
 }) {
+  const label = mixed ? "Mixed" : selectedFont;
   const [isOpen, setIsOpen] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [search, setSearch] = useState("");
@@ -84,7 +89,19 @@ export default function FontFamilyPicker({
 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const fontListRef = useRef<HTMLDivElement>(null);
-  const closeFlyout = useCallback(() => setIsOpen(false), []);
+  const previewRef = useRef(onPreviewFont);
+  useEffect(() => {
+    previewRef.current = onPreviewFont;
+  }, [onPreviewFont]);
+  const clearPreview = useCallback(() => previewRef.current?.(null), []);
+  const closeFlyout = useCallback(() => {
+    clearPreview();
+    setIsOpen(false);
+  }, [clearPreview]);
+  useEffect(() => clearPreview, [clearPreview]);
+  useEffect(() => {
+    if (!isOpen || isLoading) clearPreview();
+  }, [clearPreview, isLoading, isOpen, categoryFilter]);
   const visibleFonts =
     catalog?.fonts.filter(
       (font) =>
@@ -172,12 +189,16 @@ export default function FontFamilyPicker({
       <button
         ref={buttonRef}
         type="button"
+        aria-label={`Font family: ${label}`}
         aria-expanded={isOpen}
         aria-controls="google-font-list"
-        onClick={() => setIsOpen((open) => !open)}
+        onClick={() => {
+          clearPreview();
+          setIsOpen((open) => !open);
+        }}
         className="flex h-6 w-34 items-center justify-between gap-1 rounded bg-white/10 pl-2 pr-1 font-semibold capitalize text-white outline-none transition-colors duration-200 hover:bg-white/20 focus-visible:bg-white/20"
       >
-        <span className="truncate">{selectedFont}</span>
+        <span className="truncate">{label}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
 
@@ -256,6 +277,12 @@ export default function FontFamilyPicker({
             <div
               ref={fontListRef}
               aria-live="polite"
+              onPointerLeave={clearPreview}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                  clearPreview();
+                }
+              }}
               className="min-h-0 flex-1 overflow-y-auto p-1"
             >
               {isLoading && (
@@ -296,10 +323,21 @@ export default function FontFamilyPicker({
                   <button
                     key={font.family}
                     type="button"
-                    aria-pressed={selectedFont === font.family}
-                    onClick={() => onSelectFont(font)}
+                    aria-pressed={!mixed && selectedFont === font.family}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== "touch") onPreviewFont?.(font);
+                    }}
+                    onFocus={(event) => {
+                      if (event.currentTarget.matches(":focus-visible")) {
+                        onPreviewFont?.(font);
+                      }
+                    }}
+                    onClick={() => {
+                      clearPreview();
+                      onSelectFont(font);
+                    }}
                     className={`mb-1 flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[12px] font-semibold text-white outline-none transition-colors hover:bg-white/10 focus-visible:bg-white/20 ${
-                      selectedFont === font.family ? "bg-white/10" : ""
+                      !mixed && selectedFont === font.family ? "bg-white/10" : ""
                     }`}
                   >
                     <span
