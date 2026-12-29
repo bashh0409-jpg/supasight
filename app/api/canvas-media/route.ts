@@ -14,6 +14,8 @@ import {
   listR2Objects,
   R2ConfigurationError,
 } from "@/lib/cloudflare/r2";
+import { assertStorageLimit } from "@/lib/billing/account";
+import { BillingError } from "@/lib/billing/errors";
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const MAX_READ_URLS = 250;
@@ -200,6 +202,17 @@ export async function POST(request: Request) {
           return errorResponse("The media storage key is invalid.", 400);
         }
         files.push({ objectKey, mimeType: file.mimeType, fileSize: file.fileSize });
+      }
+
+      try {
+        await assertStorageLimit(
+          files.reduce((total, file) => total + file.fileSize, 0),
+        );
+      } catch (error) {
+        if (error instanceof BillingError) {
+          return errorResponse(error.message, error.status);
+        }
+        throw error;
       }
 
       const uploads = await Promise.all(

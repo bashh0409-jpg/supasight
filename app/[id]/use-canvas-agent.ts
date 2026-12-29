@@ -19,7 +19,7 @@ import {
   resizeCanvasFrame,
 } from "@/lib/canvas-layout";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
-import { MAX_AGENT_CONTEXT_TEXT_LENGTH, validateAgentModelResult } from "../../lib/ai/validation";
+import { MAX_AGENT_CONTEXT_TEXT_LENGTH, parseAgentGrade, validateAgentModelResult } from "../../lib/ai/validation";
 import { applyCanvasAgentEdits, toAgentAutoLayout, toAgentTypography } from "./canvas-agent-edits";
 import { applyCanvasAutoLayout } from "./canvas-auto-layout-engine";
 import {
@@ -36,6 +36,7 @@ import {
   reparentCanvasItems,
   toCanvasImageRow,
   type CanvasAgentPreview,
+  type CanvasHistoryEntry,
   type CanvasImage,
   type CanvasShape,
   type CanvasSnapshot,
@@ -75,6 +76,8 @@ type UseCanvasAgentOptions = {
   canvasImagesRef: RefObject<CanvasImage[]>;
   deletingCanvasImageIdsRef: RefObject<Set<string>>;
   applyingCanvasHistoryRef: RefObject<boolean>;
+  undoHistoryRef: RefObject<CanvasHistoryEntry[]>;
+  redoHistoryRef: RefObject<CanvasHistoryEntry[]>;
   canvasStateChangeRef: RefObject<number>;
   canvasStateSavedChangeRef: RefObject<number>;
   canvasStateSaveQueueRef: RefObject<Promise<void>>;
@@ -90,6 +93,7 @@ type UseCanvasAgentOptions = {
   getCanvasSnapshot: () => CanvasSnapshot;
   applyCanvasSnapshotToMemory: (snapshot: CanvasSnapshot) => void;
   recordCanvasHistory: (before: CanvasSnapshot, after: CanvasSnapshot) => void;
+  updateCanvasHistoryAvailability: () => void;
   restoreCanvasSnapshot: (
     snapshot: CanvasSnapshot,
     transientImageIds?: ReadonlySet<string>,
@@ -106,6 +110,7 @@ type UseCanvasAgentOptions = {
   ) => Promise<void>;
   setIsApplyingCanvasHistory: (value: boolean) => void;
   setCanvasError: (error: string | null) => void;
+  fitCanvasItems?: (keys: readonly string[]) => void;
 };
 
 export function useCanvasAgent({
@@ -120,6 +125,8 @@ export function useCanvasAgent({
   canvasImagesRef,
   deletingCanvasImageIdsRef,
   applyingCanvasHistoryRef,
+  undoHistoryRef,
+  redoHistoryRef,
   canvasStateChangeRef,
   canvasStateSavedChangeRef,
   canvasStateSaveQueueRef,
@@ -133,6 +140,7 @@ export function useCanvasAgent({
   getCanvasSnapshot,
   applyCanvasSnapshotToMemory,
   recordCanvasHistory,
+  updateCanvasHistoryAvailability,
   restoreCanvasSnapshot,
   snapCanvasPosition,
   scheduleCanvasStateSave,
@@ -140,6 +148,7 @@ export function useCanvasAgent({
   removeIncompleteCanvasMedia,
   setIsApplyingCanvasHistory,
   setCanvasError,
+  fitCanvasItems,
 }: UseCanvasAgentOptions) {
   function videoDuration(world: HTMLDivElement | null, id: string | undefined) {
     if (!id) return {};
@@ -267,7 +276,12 @@ export function useCanvasAgent({
             : {}),
           ...(shape?.kind === "Frame" && shape.autoLayout ? { autoLayout: toAgentAutoLayout(shape.autoLayout) } : {}),
           ...(image?.appearance?.crop ? { crop: image.appearance.crop } : {}),
-          ...(image?.appearance?.grade ? { grade: image.appearance.grade } : {}),
+          ...(() => {
+            const grade = image?.appearance?.grade
+              ? parseAgentGrade(image.appearance.grade)
+              : null;
+            return grade ? { grade } : {};
+          })(),
           ...(() => {
             const clip = image?.appearance?.video;
             if (!clip) return {};
@@ -308,7 +322,7 @@ export function useCanvasAgent({
       throw new Error("Wait for the current canvas change to finish.");
     }
     if (agentCanvasPreviewRef.current) {
-      throw new Error("Another canvas proposal is already being reviewed.");
+      throw new Error("Keep or undo the current canvas preview first.");
     }
 
     const currentContext = getCanvasAgentContext(
@@ -320,7 +334,7 @@ export function useCanvasAgent({
       currentContext.items.length !== originalContext.items.length
     ) {
       throw new Error(
-        "The canvas context changed while the proposal was being reviewed. Ask the agent again.",
+        "The canvas context changed while the agent was working. Ask the agent again.",
       );
     }
     const currentByKey = new Map(
@@ -340,7 +354,7 @@ export function useCanvasAgent({
         JSON.stringify(current.video ?? null) !== JSON.stringify(original.video ?? null)
       ) {
         throw new Error(
-          "A canvas item changed while the proposal was being reviewed. Ask the agent again.",
+          "A canvas item changed while the agent was working. Ask the agent again.",
         );
       }
     }
@@ -700,17 +714,38 @@ export function useCanvasAgent({
       after,
       projectId,
       transientImageIds: uploadedGeneratedImages.map(({ image }) => image.id),
+      undoHistoryLength: undoHistoryRef.current.length,
+      redoHistory: [...redoHistoryRef.current],
     };
     applyCanvasSnapshotToMemory(after);
+    applyingCanvasHistoryRef.current = false;
+    setIsApplyingCanvasHistory(false);
+    const createdKeys = [
+      ...after.shapes
+        .filter((shape) => !before.shapes.some((candidate) => candidate.id === shape.id))
+        .map((shape) => `shape:${shape.id}`),
+      ...after.images
+        .filter((image) => !before.images.some((candidate) => candidate.id === image.id))
+        .map((image) => `image:${image.id}`),
+    ];
+    if (createdKeys.length > 0 && fitCanvasItems) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => fitCanvasItems(createdKeys));
+      });
+    }
   }
 
-  async function persistCanvasAgentPreview(preview: CanvasAgentPreview) {
+  async function persistCanvasAgentPreview(
+    preview: CanvasAgentPreview,
+    latest: CanvasSnapshot,
+  ) {
     if (!isProjectId(preview.projectId)) return;
     if (preview.projectId !== projectId) {
-      throw new Error("The project changed while reviewing this proposal.");
+      throw new Error("The project changed while applying this result.");
     }
 
-    const changedImages = preview.after.images.filter((image) => {
+    const latestImageIds = new Set(latest.images.map((image) => image.id));
+    const changedImages = latest.images.filter((image) => {
       const beforeImage = preview.before.images.find(
         (candidate) => candidate.id === image.id,
       );
@@ -725,13 +760,23 @@ export function useCanvasAgent({
         (hasCanvasLayerTransformChanged(beforeImage, image) || hasCanvasAutoLayoutItemChanged(beforeImage, image) || hasCanvasLayerLockChanged(beforeImage, image) || hasCanvasAppearanceChanged(beforeImage, image))
       );
     });
-    if (changedImages.length > 0) {
+    const deleteImageIds = [
+      ...preview.before.images
+        .filter((image) => !latestImageIds.has(image.id))
+        .map((image) => image.id),
+      ...preview.transientImageIds.filter(
+        (id) =>
+          !latestImageIds.has(id) &&
+          !preview.before.images.some((image) => image.id === id),
+      ),
+    ];
+    if (changedImages.length > 0 || deleteImageIds.length > 0) {
       const { error } = await createBrowserSupabaseClient().rpc(
         "apply_canvas_image_changes",
         {
           target_project_id: projectId,
           upsert_images: changedImages.map(toCanvasImageRow),
-          delete_image_ids: [],
+          delete_image_ids: deleteImageIds,
         },
       );
       if (error) throw error;
@@ -746,27 +791,46 @@ export function useCanvasAgent({
     }
   }
 
+  function restorePreviewHistory(preview: CanvasAgentPreview) {
+    undoHistoryRef.current.splice(preview.undoHistoryLength);
+    redoHistoryRef.current = [...preview.redoHistory];
+    updateCanvasHistoryAvailability();
+  }
+
   async function keepCanvasAgentChanges(): Promise<string> {
     const preview = agentCanvasPreviewRef.current;
-    if (!preview) throw new Error("There is no canvas proposal to keep.");
+    if (!preview) throw new Error("There are no canvas changes to apply.");
 
-    await persistCanvasAgentPreview(preview);
-    const checkpointId = crypto.randomUUID();
-    agentCanvasCheckpointsRef.current.set(checkpointId, {
-      projectId,
-      snapshot: preview.before,
-    });
-    agentCanvasPreviewRef.current = null;
-    applyingCanvasHistoryRef.current = false;
-    setIsApplyingCanvasHistory(false);
-    recordCanvasHistory(preview.before, preview.after);
-    return checkpointId;
+    const latest = getCanvasSnapshot();
+    applyingCanvasHistoryRef.current = true;
+    setIsApplyingCanvasHistory(true);
+    try {
+      await persistCanvasAgentPreview(preview, latest);
+      const checkpointId = crypto.randomUUID();
+      agentCanvasCheckpointsRef.current.set(checkpointId, {
+        projectId,
+        snapshot: preview.before,
+      });
+      agentCanvasPreviewRef.current = null;
+      restorePreviewHistory(preview);
+      applyingCanvasHistoryRef.current = false;
+      setIsApplyingCanvasHistory(false);
+      recordCanvasHistory(preview.before, latest);
+      return checkpointId;
+    } catch (error) {
+      applyingCanvasHistoryRef.current = false;
+      setIsApplyingCanvasHistory(false);
+      throw error;
+    }
   }
 
   async function discardCanvasAgentChanges() {
     const preview = agentCanvasPreviewRef.current;
-    if (!preview) throw new Error("There is no canvas proposal to decline.");
+    if (!preview) throw new Error("There are no canvas changes to undo.");
 
+    const latest = getCanvasSnapshot();
+    applyingCanvasHistoryRef.current = true;
+    setIsApplyingCanvasHistory(true);
     if (isProjectId(preview.projectId)) {
       try {
         await restoreCanvasSnapshot(
@@ -781,7 +845,9 @@ export function useCanvasAgent({
           throw new Error("Could not save the declined canvas changes. Try again.");
         }
       } catch (error) {
-        applyCanvasSnapshotToMemory(preview.after);
+        applyCanvasSnapshotToMemory(latest);
+        applyingCanvasHistoryRef.current = false;
+        setIsApplyingCanvasHistory(false);
         throw error;
       }
     } else {
@@ -789,6 +855,7 @@ export function useCanvasAgent({
     }
 
     agentCanvasPreviewRef.current = null;
+    restorePreviewHistory(preview);
     applyingCanvasHistoryRef.current = false;
     setIsApplyingCanvasHistory(false);
     setCanvasError(null);

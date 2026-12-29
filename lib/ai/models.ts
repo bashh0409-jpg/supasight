@@ -25,7 +25,10 @@ export const AI_MODELS = [
   },
 ] as const;
 
+export const AUTO_MODEL_ID = "auto" as const;
+
 export type AiModelId = (typeof AI_MODELS)[number]["id"];
+export type AiModelSelectionId = AiModelId | typeof AUTO_MODEL_ID;
 export type AiProvider = (typeof AI_MODELS)[number]["provider"];
 export type AiModel = (typeof AI_MODELS)[number];
 
@@ -33,4 +36,21 @@ export function getAiModel(value: unknown): AiModel | null {
   return (
     AI_MODELS.find((model) => model.id === value) ?? null
   );
+}
+
+export function isAutoModelId(
+  value: unknown,
+): value is typeof AUTO_MODEL_ID {
+  return value === AUTO_MODEL_ID;
+}
+
+export function isAiModelSelectionId(
+  value: unknown,
+): value is AiModelSelectionId {
+  return isAutoModelId(value) || getAiModel(value) !== null;
+}
+
+export function getAiModelSelectionLabel(value: unknown) {
+  if (isAutoModelId(value)) return "Auto";
+  return getAiModel(value)?.label ?? "AI";
 }

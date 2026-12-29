@@ -57,7 +57,13 @@ export const CANVAS_GRADE_FIELDS = [...CANVAS_BASE_GRADE_FIELDS, ...CANVAS_HSL_F
 export const CANVAS_GRADE_WHEELS = ["lift", "gamma", "gain"] as const;
 export type CanvasGradeWheel = (typeof CANVAS_GRADE_WHEELS)[number];
 export type CanvasGradeField = (typeof CANVAS_GRADE_FIELDS)[number];
-export type CanvasGrade = Partial<Record<CanvasGradeField, number>>;
+export const CANVAS_CURVE_CHANNELS = ["luma", "red", "green", "blue"] as const;
+export type CanvasGradeCurveChannel = (typeof CANVAS_CURVE_CHANNELS)[number];
+export type CanvasGradeCurvePoint = [number, number];
+export type CanvasGradeCurves = Partial<Record<CanvasGradeCurveChannel, CanvasGradeCurvePoint[]>>;
+export type CanvasGrade = Partial<Record<CanvasGradeField, number>> & {
+  curves?: CanvasGradeCurves;
+};
 
 export function getCanvasGradeRange(field: CanvasGradeField) {
   return field === "hue" ? 180 : 100;
@@ -196,6 +202,22 @@ export function normalizeCanvasAppearance(value: unknown): CanvasAppearance | un
       const range = getCanvasGradeRange(field);
       const amount = number(value.grade[field], 0, field === "fade" || field === "grain" ? 0 : -range, range);
       if (amount !== 0) grade[field] = amount;
+    }
+    if (isRecord(value.grade.curves)) {
+      const curves: CanvasGradeCurves = {};
+      for (const channel of CANVAS_CURVE_CHANNELS) {
+        const raw = value.grade.curves[channel];
+        if (!Array.isArray(raw)) continue;
+        const points = raw
+          .filter((point): point is unknown[] => Array.isArray(point) && point.length >= 2)
+          .map((point) => [
+            number(point[0], 0, 0, 100),
+            number(point[1], 0, 0, 100),
+          ] as CanvasGradeCurvePoint)
+          .sort((a, b) => a[0] - b[0]);
+        if (points.length >= 2) curves[channel] = points;
+      }
+      if (Object.keys(curves).length > 0) grade.curves = curves;
     }
     if (Object.keys(grade).length > 0) appearance.grade = grade;
   }
@@ -352,14 +374,43 @@ export function getCanvasGradeFilter(grade: CanvasGrade | undefined) {
   const liftHue = wheel("lift");
   const gammaHue = wheel("gamma");
   const gainHue = wheel("gain");
+  const curveTable = (channel: CanvasGradeCurveChannel) => {
+    const points = grade.curves?.[channel] ?? [[0, 0], [100, 100]];
+    const sorted = [...points].sort((a, b) => a[0] - b[0]);
+    return Array.from({ length: 33 }, (_, index) => {
+      const x = (index / 32) * 100;
+      if (x <= sorted[0][0]) return sorted[0][1] / 100;
+      for (let pointIndex = 1; pointIndex < sorted.length; pointIndex++) {
+        const left = sorted[pointIndex - 1];
+        const right = sorted[pointIndex];
+        if (x <= right[0]) {
+          const span = right[0] - left[0];
+          const amount = span > 0 ? (x - left[0]) / span : 0;
+          return ((left[1] + (right[1] - left[1]) * amount) / 100);
+        }
+      }
+      return sorted[sorted.length - 1][1] / 100;
+    });
+  };
+  const lumaCurve = curveTable("luma");
+  const channelCurves = {
+    red: curveTable("red"),
+    green: curveTable("green"),
+    blue: curveTable("blue"),
+  };
+  const applyCurve = (table: number[], input: number) =>
+    table[Math.round(Math.min(1, Math.max(0, input)) * 32)];
   const channels = [0, 1, 2].map((channel) => {
     const lift = value("lift") * 0.3 + liftHue[channel] * 0.12;
     const gamma = 2 ** -(value("gamma") + gammaHue[channel] * 0.35);
     const gain = 1 + value("gain") * 0.6 + gainHue[channel] * 0.2;
+    const channelCurve = channel === 0 ? channelCurves.red : channel === 1 ? channelCurves.green : channelCurves.blue;
     return curve.map((input) => {
       let v = input * gain + lift * (1 - input);
       v = Math.max(0, v) ** gamma;
       v = fade * 0.18 + v * (1 - fade * 0.24);
+      v = applyCurve(lumaCurve, v);
+      v = applyCurve(channelCurve, v);
       return Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
     });
   });

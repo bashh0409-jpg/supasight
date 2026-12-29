@@ -1,11 +1,17 @@
 import type { AgentAutoLayout, AgentCanvasChange, AgentCanvasContext, AgentTypography } from "@/lib/ai/types";
 import {
+  DEFAULT_CANVAS_SHAPE_FILL,
   EMPTY_CANVAS_CROP,
   updateCanvasAppearance,
   withCanvasAppearance,
   type CanvasAppearanceUpdate,
   type CanvasGrade,
 } from "@/lib/canvas-appearance";
+import {
+  createCanvasCurveDrawing,
+  createCanvasPenDrawing,
+  DEFAULT_CANVAS_DRAWING_WIDTH,
+} from "@/lib/canvas-drawing";
 import { parseAgentTypography } from "@/lib/ai/validation";
 import {
   CANVAS_PADDING_SIDES,
@@ -22,9 +28,12 @@ import {
   getCanvasItemsByKey,
   type CanvasFrameShape,
 } from "./canvas-auto-layout-engine";
+import { groupCanvasItems } from "./canvas-group";
 import {
   getCanvasFrameParentMap,
+  isCanvasBasicShape,
   reparentCanvasItems,
+  DEFAULT_CANVAS_SHAPE_SIZE,
   type CanvasImage,
   type CanvasShape,
   type CanvasSnapshot,
@@ -222,6 +231,40 @@ export function applyCanvasAgentEdits(
         if (text.autoHeight) text.height = measureCanvasTextHeight(text);
       }
       shape = text;
+    } else if (change.create === "shape") {
+      const kind = change.shape ?? "Square";
+      shape = {
+        id,
+        kind,
+        x: 0,
+        y: 0,
+        width: change.width ?? (kind === "Line" ? 160 : DEFAULT_CANVAS_SHAPE_SIZE),
+        height: change.height ?? (kind === "Line" ? 16 : DEFAULT_CANVAS_SHAPE_SIZE),
+        fill: change.fill ?? DEFAULT_CANVAS_SHAPE_FILL,
+      };
+    } else if (change.create === "drawing") {
+      const points = (change.points ?? []).map(([x, y]) => ({ x, y }));
+      const closed = change.path === "closed" || (change.fill !== undefined && change.path !== "open" && change.path !== "curve");
+      const drawing = closed
+        ? createCanvasPenDrawing(
+            id,
+            points,
+            change.color ?? "#111111",
+            change.strokeWidth ?? DEFAULT_CANVAS_DRAWING_WIDTH,
+            true,
+          )
+        : createCanvasCurveDrawing(
+            id,
+            points,
+            change.color ?? "#111111",
+            change.strokeWidth ?? DEFAULT_CANVAS_DRAWING_WIDTH,
+          );
+      if (!drawing) throw new Error("The agent proposed an invalid drawing.");
+      shape = {
+        ...drawing,
+        ...(closed && change.fill ? { fill: change.fill } : {}),
+        ...(closed && change.noFill ? { noFill: true } : {}),
+      };
     } else {
       shape = {
         id,
@@ -236,7 +279,9 @@ export function applyCanvasAgentEdits(
       };
     }
     const size = shape as CanvasTextShape | CanvasFrameShape;
-    if (parent) {
+    if (change.create === "drawing") {
+      nextLeft = Math.max(nextLeft, shape.x + ("width" in shape ? shape.width : 0) / 2 + 40);
+    } else if (parent) {
       const siblings = (parent.children ?? []).length;
       const offset = parentLayout ? { x: 0, y: 0 } : { x: 0, y: Math.min(parent.height / 3, siblings * 24) };
       const center = canvasLocalToWorld(parent, offset);
@@ -329,7 +374,144 @@ export function applyCanvasAgentEdits(
     }
   }
 
-  return { shapes, images, itemOrder };
+  const grouped = groupLooseAgentDrawing(shapes, images, itemOrder, changes, keys, allocateId);
+  return grouped ?? { shapes, images, itemOrder };
+}
+
+function isAgentDrawingPart(shape: CanvasShape) {
+  return shape.kind === "Drawing" || isCanvasBasicShape(shape);
+}
+
+function agentDrawingGroupName(changes: AgentCanvasChange[], frameName?: string) {
+  if (frameName && frameName !== "Frame" && frameName !== "Group") return frameName;
+  return (
+    changes.find((change) => (change.create === "drawing" || change.create === "shape") && change.name)?.name ??
+    changes.find((change) => change.create === "frame" && change.name && change.name !== "Frame")?.name ??
+    "Drawing"
+  );
+}
+
+function fitIllustrationFrame(frame: CanvasFrameShape, shapes: CanvasShape[], fill?: string): CanvasFrameShape {
+  const children = (frame.children ?? []).flatMap((key) => {
+    const child = shapes.find((shape) => `shape:${shape.id}` === key);
+    return child && "width" in child && "height" in child ? [child] : [];
+  });
+  if (children.length === 0) return fill ? { ...frame, fill } : frame;
+  const left = Math.min(...children.map((child) => child.x - child.width / 2));
+  const right = Math.max(...children.map((child) => child.x + child.width / 2));
+  const top = Math.min(...children.map((child) => child.y - child.height / 2));
+  const bottom = Math.max(...children.map((child) => child.y + child.height / 2));
+  return {
+    ...frame,
+    x: (left + right) / 2,
+    y: (top + bottom) / 2,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+    ...(fill ? { fill } : {}),
+  };
+}
+
+function isAgentIllustrationFrame(shape: CanvasShape, shapes: CanvasShape[]) {
+  if (shape.kind !== "Frame" || shape.autoLayout) return false;
+  return (shape.children ?? []).every((child) => {
+    const childShape = shapes.find((candidate) => `shape:${candidate.id}` === child);
+    return childShape ? isAgentDrawingPart(childShape) : false;
+  });
+}
+
+function nameIllustrationFrame(
+  frame: CanvasFrameShape,
+  shapes: CanvasShape[],
+  changes: AgentCanvasChange[],
+  keys: Map<string, string>,
+): CanvasFrameShape {
+  const change = changes.find((candidate) => keys.get(candidate.targetKey) === `shape:${frame.id}`);
+  const named = frame.name === "Frame" || frame.name === "Group" ? agentDrawingGroupName(changes, frame.name) : frame.name;
+  return fitIllustrationFrame(
+    { ...frame, name: named },
+    shapes,
+    change?.fill ? undefined : "rgba(255, 255, 255, 0)",
+  );
+}
+
+function dropEmptyCreatedFrames(
+  shapes: CanvasShape[],
+  itemOrder: string[],
+  createdKeys: Set<string>,
+) {
+  const emptyWrappers = new Set(
+    shapes
+      .filter((shape) => shape.kind === "Frame" && createdKeys.has(`shape:${shape.id}`) && (shape.children ?? []).length === 0)
+      .map((shape) => `shape:${shape.id}`),
+  );
+  return {
+    shapes: shapes.filter((shape) => !emptyWrappers.has(`shape:${shape.id}`)),
+    itemOrder: itemOrder.filter((key) => !emptyWrappers.has(key)),
+  };
+}
+
+function groupLooseAgentDrawing(
+  shapes: CanvasShape[],
+  images: CanvasImage[],
+  itemOrder: string[],
+  changes: AgentCanvasChange[],
+  keys: Map<string, string>,
+  allocateId: () => number,
+) {
+  const createdKeys = new Set(keys.values());
+  let nextShapes = shapes.map((shape) => {
+    const key = `shape:${shape.id}`;
+    if (shape.kind !== "Frame" || !createdKeys.has(key) || !isAgentIllustrationFrame(shape, shapes)) return shape;
+    const parts = (shape.children ?? []).filter((child) => {
+      const childShape = shapes.find((candidate) => `shape:${candidate.id}` === child);
+      return childShape ? isAgentDrawingPart(childShape) : false;
+    });
+    if (parts.length < 2) return shape;
+    return nameIllustrationFrame(shape, shapes, changes, keys);
+  });
+
+  const parents = getCanvasFrameParentMap(nextShapes);
+  const looseParts = nextShapes
+    .filter((shape) => createdKeys.has(`shape:${shape.id}`) && isAgentDrawingPart(shape) && !parents.has(`shape:${shape.id}`))
+    .map((shape) => `shape:${shape.id}`);
+  if (looseParts.length === 0) return { shapes: nextShapes, images, itemOrder };
+
+  const illustrationFrames = nextShapes.filter(
+    (shape): shape is CanvasFrameShape =>
+      shape.kind === "Frame" && createdKeys.has(`shape:${shape.id}`) && isAgentIllustrationFrame(shape, nextShapes),
+  );
+  const populatedFrames = illustrationFrames.filter((frame) => (frame.children ?? []).length > 0);
+  const targetFrames = populatedFrames.length > 0 ? populatedFrames : illustrationFrames;
+  if (targetFrames.length === 1) {
+    const frame = targetFrames[0];
+    nextShapes = reparentCanvasItems(nextShapes, frame.id, looseParts);
+    const groupedFrame = nextShapes.find((shape): shape is CanvasFrameShape => shape.kind === "Frame" && shape.id === frame.id);
+    if (groupedFrame && (groupedFrame.children ?? []).length >= 2) {
+      nextShapes = nextShapes.map((shape) =>
+        shape.kind === "Frame" && shape.id === frame.id ? nameIllustrationFrame(groupedFrame, nextShapes, changes, keys) : shape,
+      );
+    }
+    const cleaned = dropEmptyCreatedFrames(nextShapes, itemOrder, createdKeys);
+    return { shapes: cleaned.shapes, images, itemOrder: cleaned.itemOrder };
+  }
+
+  if (looseParts.length < 2) return { shapes: nextShapes, images, itemOrder };
+
+  const grouped = groupCanvasItems({ shapes: nextShapes, images, itemOrder }, looseParts, allocateId());
+  if (!grouped) return { shapes: nextShapes, images, itemOrder };
+  const name = agentDrawingGroupName(changes);
+  const cleaned = dropEmptyCreatedFrames(
+    grouped.snapshot.shapes.map((shape) =>
+      `shape:${shape.id}` === grouped.key && shape.kind === "Frame" ? { ...shape, name } : shape,
+    ),
+    grouped.snapshot.itemOrder,
+    createdKeys,
+  );
+  return {
+    shapes: cleaned.shapes,
+    images: grouped.snapshot.images,
+    itemOrder: cleaned.itemOrder,
+  };
 }
 
 function applyAgentMedia(image: CanvasImage, change: AgentCanvasChange, context: AgentCanvasContext): CanvasImage {

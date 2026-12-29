@@ -103,7 +103,7 @@ export default function SignInForm({
       <SignInBackground />
       <div className="relative z-10 flex w-full max-w-[300px] flex-col items-center text-center">
         <h1 className="text-xl font-medium leading-tight tracking-tighter text-zinc-50">
-          Welcome to Supasight
+          Welcome to Aspect
         </h1>
         <p className="text-xl font-medium leading-tight tracking-tighter text-zinc-400">
           A space for ideas.

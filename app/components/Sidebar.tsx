@@ -1,7 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { getAiModel } from "@/lib/ai/models";
+import { useEffect, useState } from "react";
+import {
+  AI_MODELS,
+  AUTO_MODEL_ID,
+  getAiModelSelectionLabel,
+} from "@/lib/ai/models";
+import { useBillingStatus } from "./sidebar/use-billing-status";
 import type { CanvasAppearanceUpdate } from "@/lib/canvas-appearance";
 import type {
   AgentCanvasChange,
@@ -12,6 +17,9 @@ import ChangeReviewBar from "./sidebar/ChangeReviewBar";
 import ConversationPanel from "./sidebar/ConversationPanel";
 import LayersSearch from "./sidebar/LayersSearch";
 import PromptSuggestions from "./sidebar/PromptSuggestions";
+import CreditsLimitNotice, {
+  creditsAreLow,
+} from "./sidebar/CreditsLimitNotice";
 import PromptComposer from "./sidebar/PromptComposer";
 import StylesPanel from "./sidebar/styles/StylesPanel";
 import ExportPanel from "./sidebar/ExportPanel";
@@ -70,6 +78,7 @@ type SidebarProps = {
   onPositionAction: (action: PositionAction) => void;
   selectedAppearance: AppearanceSettings | null;
   onUpdateAppearance: (update: CanvasAppearanceUpdate) => void;
+  loadCanvasMedia?: (id: string) => Promise<Blob>;
   selectedAutoLayout: AutoLayoutSettings | null;
   onAutoLayoutAction: (action: AutoLayoutAction) => void;
   onRenameFolder: (name: string) => void;
@@ -117,6 +126,7 @@ export default function Sidebar({
   onPositionAction,
   selectedAppearance,
   onUpdateAppearance,
+  loadCanvasMedia,
   selectedAutoLayout,
   onAutoLayoutAction,
   onRenameFolder,
@@ -141,6 +151,14 @@ export default function Sidebar({
 
   const conversation = useAgentConversation(projectId);
   const agentRun = useAgentRun("/api/ai");
+  const { status: billingStatus, refresh: refreshBillingStatus } =
+    useBillingStatus();
+  const allowedModelIds =
+    billingStatus == null
+      ? undefined
+      : billingStatus.allModels
+        ? AI_MODELS.map((model) => model.id)
+        : [AI_MODELS[0].id];
   const session = useAgentSession({
     projectId,
     conversation,
@@ -154,6 +172,24 @@ export default function Sidebar({
     onKeepAgentChanges,
     onDiscardAgentChanges,
   });
+  const selectedModelId = session.selectedModelId;
+  const setSelectedModelId = session.setSelectedModelId;
+
+  useEffect(() => {
+    if (
+      billingStatus &&
+      !billingStatus.allModels &&
+      selectedModelId !== AI_MODELS[0].id &&
+      selectedModelId !== AUTO_MODEL_ID
+    ) {
+      setSelectedModelId(AUTO_MODEL_ID);
+    }
+  }, [billingStatus, selectedModelId, setSelectedModelId]);
+
+  useEffect(() => {
+    if (session.isGenerating) return;
+    void refreshBillingStatus();
+  }, [refreshBillingStatus, session.isGenerating]);
 
   const tabs: { id: SidebarTab; label: string }[] = [
     { id: "agent", label: "Agent" },
@@ -225,7 +261,7 @@ export default function Sidebar({
                     ? () => void session.handlePromptAction()
                     : agentRun.stop
                 }
-                modelLabel={getAiModel(session.selectedModelId)?.label ?? "AI"}
+                modelLabel={getAiModelSelectionLabel(session.selectedModelId)}
                 canEditMessages={session.canEditMessages}
                 canRetryMessages={session.canRetryMessages}
                 canResendEditedMessage={session.canResendEditedMessage}
@@ -248,6 +284,15 @@ export default function Sidebar({
                   session.canRetryMessages && !session.isApplyingAgentChanges
                 }
                 onRestoreCheckpoint={onRestoreAgentCheckpoint}
+                footer={
+                  billingStatus &&
+                  creditsAreLow(
+                    billingStatus.remainingCredits,
+                    billingStatus.monthlyAllowance,
+                  ) ? (
+                    <CreditsLimitNotice status={billingStatus} />
+                  ) : null
+                }
               />
 
               <div className="shrink-0 p-1">
@@ -297,6 +342,7 @@ export default function Sidebar({
                   conversationReady={conversation.isReady}
                   isEditingMessage={session.editingMessageId !== null}
                   selectedModelId={session.selectedModelId}
+                  allowedModelIds={allowedModelIds}
                   onModelChange={session.setSelectedModelId}
                   onPromptChange={session.setPrompt}
                   onResetPlaceholder={session.resetPlaceholder}
@@ -328,6 +374,7 @@ export default function Sidebar({
             onPositionAction={onPositionAction}
             selectedAppearance={selectedAppearance}
             onUpdateAppearance={onUpdateAppearance}
+            loadCanvasMedia={loadCanvasMedia}
             selectedAutoLayout={selectedAutoLayout}
             onAutoLayoutAction={onAutoLayoutAction}
             selectedTypography={selectedTypography}

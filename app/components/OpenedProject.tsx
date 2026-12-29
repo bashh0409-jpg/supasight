@@ -48,13 +48,13 @@ export default function OpenedProject({
 
   useEffect(() => {
     if (!projectId) {
-      document.title = "Supasight — Visual workspace";
+      document.title = "Aspect — Visual workspace";
     } else if (project?.id === projectId) {
       document.title = project.title;
     } else if (failure?.projectId === projectId) {
-      document.title = "Project unavailable | Supasight";
+      document.title = "Project unavailable | Aspect";
     } else {
-      document.title = "Supasight — Visual workspace";
+      document.title = "Aspect — Visual workspace";
     }
   }, [failure?.projectId, project?.id, project?.title, projectId]);
 

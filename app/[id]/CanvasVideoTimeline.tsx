@@ -602,7 +602,7 @@ export default function CanvasVideoTimeline({
           ? "max(50%, calc(21rem + min(20rem, (100% - 22rem) / 2)))"
           : "50%",
         width: sidebarOpen
-          ? "min(40rem, calc(100% - 22rem))"
+          ? "min(30rem, calc(100% - 20rem))"
           : "min(40rem, calc(100% - 2rem))",
       }}
       onClick={(event) => {
@@ -784,7 +784,7 @@ export default function CanvasVideoTimeline({
             aria-haspopup="menu"
             aria-expanded={speedOpen}
             disabled={!editable}
-            className={`flex h-10 w-full min-w-16 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold tabular-nums hover:bg-[#555] disabled:cursor-not-allowed disabled:opacity-40 ${speedOpen ? "bg-white/20" : ""}`}
+            className={`flex h-10 w-full min-w-16 hidden cursor-pointer items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold tabular-nums hover:bg-[#555] disabled:cursor-not-allowed disabled:opacity-40 ${speedOpen ? "bg-white/20" : ""}`}
             onClick={() => setSpeedOpen((open) => !open)}
           >
             {speed}x
@@ -887,7 +887,7 @@ export default function CanvasVideoTimeline({
             aria-haspopup="dialog"
             aria-expanded={volumeOpen}
             disabled={!editable}
-            className={`flex h-8 w-full min-w-16 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold tabular-nums hover:bg-[#555] disabled:cursor-not-allowed disabled:opacity-40 ${volumeOpen ? "bg-white/20" : ""}`}
+            className={`flex h-8 hidden w-full min-w-16 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold tabular-nums hover:bg-[#555] disabled:cursor-not-allowed disabled:opacity-40 ${volumeOpen ? "bg-white/20" : ""}`}
             onClick={() => setVolumeOpen((open) => !open)}
           >
             {volume}

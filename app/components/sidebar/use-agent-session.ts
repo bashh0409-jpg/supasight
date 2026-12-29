@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AI_MODELS, type AiModelId, getAiModel } from "@/lib/ai/models";
+import {
+  AUTO_MODEL_ID,
+  isAiModelSelectionId,
+  type AiModelSelectionId,
+} from "@/lib/ai/models";
 import type {
   AgentCanvasChange,
   AgentCanvasContext,
@@ -75,8 +79,8 @@ export function useAgentSession({
     message: ConversationMessage;
     steps: AgentStep[];
   } | null>(null);
-  const [selectedModelId, setSelectedModelId] = useState<AiModelId>(
-    AI_MODELS[0].id,
+  const [selectedModelId, setSelectedModelId] = useState<AiModelSelectionId>(
+    AUTO_MODEL_ID,
   );
   const [pendingProposal, setPendingProposal] = useState<{
     changes: AgentCanvasChange[];
@@ -160,8 +164,7 @@ export function useAgentSession({
     const content = (contentOverride ?? prompt).trim();
     if (!content && (answering || attachments.length === 0)) return;
 
-    const model = getAiModel(selectedModelId);
-    if (!model) {
+    if (!isAiModelSelectionId(selectedModelId)) {
       setAgentError("Choose a supported AI model.");
       return;
     }
@@ -335,10 +338,8 @@ export function useAgentSession({
     );
     if (!message) return;
 
-    const model = message.request
-      ? getAiModel(message.request.modelId)
-      : null;
-    if (model) setSelectedModelId(model.id);
+    const modelId = message.request?.modelId;
+    if (isAiModelSelectionId(modelId)) setSelectedModelId(modelId);
     setEditingMessageId(message.id);
     setEditingDraft(message.request?.prompt ?? message.content);
     setAgentError(null);
@@ -371,16 +372,15 @@ export function useAgentSession({
     const originalMessage = messages[messageIndex];
     const originalRequest = originalMessage.request;
     const modelId = originalRequest?.modelId ?? selectedModelId;
-    const model = getAiModel(modelId);
-    if (!model) {
+    if (!isAiModelSelectionId(modelId)) {
       setAgentError("Choose a supported AI model.");
       return;
     }
 
     const previousMessages = messages.slice(0, messageIndex);
-    const context = originalRequest?.context ?? getAgentCanvasContext();
+    const context = getAgentCanvasContext(originalRequest?.context.scope === "canvas");
     const request: AgentRequest = {
-      modelId: model.id,
+      modelId,
       projectId: originalRequest?.projectId ?? projectId,
       prompt: editedContent.trim(),
       history: getAgentHistory(previousMessages),
@@ -397,7 +397,7 @@ export function useAgentSession({
     };
 
     setEditingDraft(editedContent);
-    setSelectedModelId(model.id);
+    setSelectedModelId(modelId);
     setAgentError(null);
     submissionLockRef.current = true;
 
@@ -472,8 +472,9 @@ export function useAgentSession({
       history: getAgentHistory(messages.slice(0, userIndex)),
     };
 
-    const model = getAiModel(request.modelId);
-    if (model) setSelectedModelId(model.id);
+    if (isAiModelSelectionId(request.modelId)) {
+      setSelectedModelId(request.modelId);
+    }
     setAgentError(null);
     submissionLockRef.current = true;
 

@@ -5,6 +5,8 @@ import { revalidatePath } from "next/cache";
 import { isUuid } from "@/lib/ids";
 import { isShareEmail, isShareMode, type ShareMode } from "@/lib/share";
 import { createClient } from "@/lib/supabase/server";
+import { assertProjectLimit } from "@/lib/billing/account";
+import { BillingError } from "@/lib/billing/errors";
 import { MAX_PROJECT_NAME_LENGTH } from "./constants";
 
 const PROJECT_NAME_ADJECTIVES = [
@@ -134,6 +136,14 @@ export async function createProject(
     return { error: "Please sign in again before creating a project." };
   }
 
+  try {
+    await assertProjectLimit();
+  } catch (error) {
+    if (error instanceof BillingError) return { error: error.message };
+    console.error("Could not check the project billing limit:", error);
+    return { error: "Could not check your project limit." };
+  }
+
   const projectTitle = getRandomProjectTitle();
   const { data: project, error } = await supabase
     .from("projects")
@@ -146,6 +156,9 @@ export async function createProject(
 
   if (error) {
     console.error("Could not create project:", error);
+    if (error.message.includes("project limit")) {
+      return { error: error.message };
+    }
     if (error.code === "42P01" || error.code === "PGRST205") {
       return {
         error:
@@ -520,6 +533,14 @@ export async function performProjectMenuAction(
       };
     }
 
+    try {
+      await assertProjectLimit();
+    } catch (error) {
+      if (error instanceof BillingError) return { error: error.message };
+      console.error("Could not check the project billing limit:", error);
+      return { error: "Could not check your project limit." };
+    }
+
     const duplicateSuffix = " (copy)";
     const { error: insertError } = await supabase.from("projects").insert({
       user_id: user.id,
@@ -531,6 +552,9 @@ export async function performProjectMenuAction(
 
     if (insertError) {
       console.error("Could not duplicate project:", insertError);
+      if (insertError.message.includes("project limit")) {
+        return { error: insertError.message };
+      }
       return {
         error: `Could not duplicate project: ${getProjectErrorMessage(insertError.code, insertError.message)}`,
       };

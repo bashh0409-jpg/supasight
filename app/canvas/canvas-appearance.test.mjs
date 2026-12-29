@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   DEFAULT_CANVAS_SHADOW,
   DEFAULT_CANVAS_STROKE,
+  getCanvasGradeFilter,
   getCanvasShapeGeometry,
   hasCanvasAppearanceChanged,
   normalizeCanvasAppearance,
@@ -40,6 +41,23 @@ test("stores and resets individual corner radii", () => {
   assert.deepEqual(updateCanvasAppearance(appearance, { corner: { index: 1, value: 8 } }), { radius: 8 });
   appearance = updateCanvasAppearance(appearance, { radius: 4 });
   assert.deepEqual(appearance, { radius: 4 });
+});
+
+test("stores and applies editable color curves", () => {
+  const normalized = normalizeCanvasAppearance({
+    grade: {
+      curves: {
+        luma: [[100, 80], [0, 20], [50, 60]],
+        red: [[0, 20], [100, 100]],
+      },
+    },
+  });
+  assert.deepEqual(normalized?.grade?.curves, {
+    luma: [[0, 20], [50, 60], [100, 80]],
+    red: [[0, 20], [100, 100]],
+  });
+  const filter = getCanvasGradeFilter(normalized.grade);
+  assert.equal(filter.channels[0][16] !== filter.channels[1][16], true);
 });
 
 test("keeps stroked shapes inside their bounds", () => {

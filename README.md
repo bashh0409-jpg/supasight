@@ -29,6 +29,12 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 Email sign-in uses a passwordless link. Successful OAuth and email sign-ins return to `/projects`; unauthenticated visits to `/c` or `/projects` are redirected to sign-in.
 
+## Billing
+
+Apply [`20261229110000_billing.sql`](./supabase/migrations/20261229110000_billing.sql) after the other migrations. New accounts start on Free: 3 projects, 2 GB storage, Qwen only, and 40 AI credits each month. Pro is $19/month or $190/year. Studio is $49/month or $490/year. Paid plans can buy credit top-ups.
+
+Create matching Polar sandbox products, then set `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_ENVIRONMENT=sandbox`, the `POLAR_PRODUCT_*` IDs, and `SUPABASE_SERVICE_ROLE_KEY` from `.env.example`. Point the Polar webhook at `/api/billing/webhook`. Checkout starts at `/api/billing/checkout?product=pro-monthly` and returns to `/success`. The customer portal is `/api/billing/portal`. Plan limits are enforced in the app even before Polar is configured.
+
 ### Google Fonts catalog
 
 The authenticated `/api/fonts` endpoint provides the full Google Fonts family catalog for canvas text typography and accepts an optional `q` search parameter. To enable it, enable the Google Fonts Developer API in Google Cloud, create an API key restricted to that API, and set `GOOGLE_FONTS_API_KEY` in `.env.local` and your deployment environment. Keep this key server-only; font file URLs are not returned by the endpoint.

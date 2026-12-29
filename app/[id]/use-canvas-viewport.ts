@@ -212,40 +212,83 @@ export function useCanvasViewport({
     );
   }, [canvasRef, getCanvasContentBounds, setCanvasPan]);
 
+  const fitCanvasBounds = useCallback(
+    (bounds: { left: number; top: number; right: number; bottom: number; width: number; height: number }) => {
+      const canvas = canvasRef.current;
+      if (!canvas || bounds.width <= 0 || bounds.height <= 0) return;
+
+      const canvasBounds = canvas.getBoundingClientRect();
+      const padding = 64;
+      const availableWidth = Math.max(1, canvasBounds.width - padding * 2);
+      const availableHeight = Math.max(1, canvasBounds.height - padding * 2);
+      const currentZoom = canvasZoomRef.current;
+      const zoomFactor = Math.min(
+        availableWidth / bounds.width,
+        availableHeight / bounds.height,
+      );
+      const nextZoom = Math.min(
+        MAX_CANVAS_ZOOM,
+        Math.max(MIN_CANVAS_ZOOM, currentZoom * zoomFactor),
+      );
+      const canvasCenterX = canvasBounds.left + canvasBounds.width / 2;
+      const canvasCenterY = canvasBounds.top + canvasBounds.height / 2;
+      const contentCenterX = (bounds.left + bounds.right) / 2;
+      const contentCenterY = (bounds.top + bounds.bottom) / 2;
+      const contentWorldCenterX =
+        (contentCenterX - canvasCenterX - canvasPanRef.current.x) / currentZoom;
+      const contentWorldCenterY =
+        (contentCenterY - canvasCenterY - canvasPanRef.current.y) / currentZoom;
+
+      setCanvasView(
+        -contentWorldCenterX * nextZoom,
+        -contentWorldCenterY * nextZoom,
+        nextZoom,
+        true,
+      );
+    },
+    [canvasPanRef, canvasRef, canvasZoomRef, setCanvasView],
+  );
+
   const fitCanvasContent = useCallback(() => {
-    const canvas = canvasRef.current;
     const bounds = getCanvasContentBounds();
-    if (!canvas || !bounds || bounds.width <= 0 || bounds.height <= 0) return;
+    if (!bounds) return;
+    fitCanvasBounds(bounds);
+  }, [fitCanvasBounds, getCanvasContentBounds]);
 
-    const canvasBounds = canvas.getBoundingClientRect();
-    const padding = 64;
-    const availableWidth = Math.max(1, canvasBounds.width - padding * 2);
-    const availableHeight = Math.max(1, canvasBounds.height - padding * 2);
-    const currentZoom = canvasZoomRef.current;
-    const zoomFactor = Math.min(
-      availableWidth / bounds.width,
-      availableHeight / bounds.height,
-    );
-    const nextZoom = Math.min(
-      MAX_CANVAS_ZOOM,
-      Math.max(MIN_CANVAS_ZOOM, currentZoom * zoomFactor),
-    );
-    const canvasCenterX = canvasBounds.left + canvasBounds.width / 2;
-    const canvasCenterY = canvasBounds.top + canvasBounds.height / 2;
-    const contentCenterX = (bounds.left + bounds.right) / 2;
-    const contentCenterY = (bounds.top + bounds.bottom) / 2;
-    const contentWorldCenterX =
-      (contentCenterX - canvasCenterX - canvasPanRef.current.x) / currentZoom;
-    const contentWorldCenterY =
-      (contentCenterY - canvasCenterY - canvasPanRef.current.y) / currentZoom;
-
-    setCanvasView(
-      -contentWorldCenterX * nextZoom,
-      -contentWorldCenterY * nextZoom,
-      nextZoom,
-      true,
-    );
-  }, [canvasRef, getCanvasContentBounds, setCanvasView]);
+  const fitCanvasItems = useCallback(
+    (keys: readonly string[]) => {
+      const canvasWorld = canvasWorldRef.current;
+      if (!canvasWorld || keys.length === 0) return;
+      const itemBounds = keys.flatMap((key) => {
+        const separator = key.indexOf(":");
+        if (separator < 0) return [];
+        const kind = key.slice(0, separator);
+        const id = key.slice(separator + 1);
+        const selector =
+          kind === "image"
+            ? `[data-canvas-image-id="${CSS.escape(id)}"]`
+            : `[data-canvas-shape-id="${CSS.escape(id)}"]`;
+        const element = canvasWorld.querySelector<HTMLElement>(selector);
+        if (!element) return [];
+        const bounds = element.getBoundingClientRect();
+        return bounds.width > 0 && bounds.height > 0 ? [bounds] : [];
+      });
+      if (itemBounds.length === 0) return;
+      const left = Math.min(...itemBounds.map((bounds) => bounds.left));
+      const top = Math.min(...itemBounds.map((bounds) => bounds.top));
+      const right = Math.max(...itemBounds.map((bounds) => bounds.right));
+      const bottom = Math.max(...itemBounds.map((bounds) => bounds.bottom));
+      fitCanvasBounds({
+        left,
+        top,
+        right,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+      });
+    },
+    [canvasWorldRef, fitCanvasBounds],
+  );
 
   function snapCanvasPosition(x: number, y: number) {
     const bounds = canvasRef.current?.getBoundingClientRect();
@@ -315,6 +358,7 @@ export function useCanvasViewport({
     changeCanvasZoom,
     centerCanvasContent,
     fitCanvasContent,
+    fitCanvasItems,
     snapCanvasPosition,
     getCanvasPosition,
     getCanvasCenterPosition,

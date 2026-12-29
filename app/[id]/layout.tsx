@@ -2,7 +2,7 @@ import { createPageMetadata } from "../metadata";
 
 export const metadata = createPageMetadata(
   "Canvas",
-  "An interactive canvas in your Supasight visual workspace.",
+  "An interactive canvas in your Aspect visual workspace.",
   true,
 );
 

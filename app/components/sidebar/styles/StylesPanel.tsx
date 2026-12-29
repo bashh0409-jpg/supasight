@@ -43,11 +43,13 @@ export default function StylesPanel({
   onAutoLayoutAction,
   selectedAppearance,
   onUpdateAppearance,
+  loadCanvasMedia,
   isLocked = false,
   onUnlock,
 }: {
   selectedAppearance: AppearanceSettings | null;
   onUpdateAppearance: (update: CanvasAppearanceUpdate) => void;
+  loadCanvasMedia?: (id: string) => Promise<Blob>;
   isLocked?: boolean;
   onUnlock?: () => void;
   selectedAutoLayout: AutoLayoutSettings | null;
@@ -143,6 +145,7 @@ export default function StylesPanel({
               <ColorGradingSection
                 key={`grade-${selectedLayerKey}`}
                 media={selectedAppearance.media}
+                loadMedia={loadCanvasMedia}
                 onUpdate={onUpdateAppearance}
               />
             </>

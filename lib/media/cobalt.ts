@@ -98,7 +98,7 @@ function requestCobalt(
         agent: url.protocol === "http:" ? cobaltHttpAgent : cobaltHttpsAgent,
         headers: {
           "Accept-Encoding": "identity",
-          "User-Agent": "SupasightMediaImporter/1.0",
+          "User-Agent": "AspectMediaImporter/1.0",
           ...headers,
         },
       },

@@ -89,7 +89,7 @@ export async function generateMetadata({
 
   return createPageMetadata(
     result.note?.title ?? "Shared note",
-    "A private note shared with you on Supasight.",
+    "A private note shared with you on Aspect.",
     true,
   );
 }

@@ -3,6 +3,7 @@ import { getCanvasLassoSelection } from "../../lib/canvas-lasso.ts";
 import test from "node:test";
 import {
   createCanvasDrawing,
+  createCanvasCurveDrawing,
   createCanvasPenDrawing,
   snapCanvasPenPoint,
   getCanvasDrawingHandles,
@@ -50,6 +51,11 @@ test("joins pen points with straight lines", () => {
   assert.equal(getCanvasDrawingShapePath(shape), "M2 2L102 2L52 82Z");
   assert.equal(createCanvasPenDrawing(4, points.slice(0, 2), "#ff0000", 4, true), null);
   assert.equal(createCanvasPenDrawing(4, points, "#ff0000", 4, false).path, "open");
+  const curve = createCanvasCurveDrawing(7, [{ x: 0, y: 0 }, { x: 40, y: 30 }, { x: 80, y: 0 }], "#1e3a8a", 2);
+  assert.equal(curve.path, "curve");
+  assert.deepEqual(normalizeCanvasDrawing(curve), curve);
+  assert.match(getCanvasDrawingShapePath(curve), /Q/);
+  assert.equal(createCanvasCurveDrawing(8, [{ x: 0, y: 0 }], "#1e3a8a", 2), null);
   const snapped = snapCanvasPenPoint({ x: 0, y: 0 }, { x: 50, y: 3 });
   assert.ok(Math.abs(snapped.y) < 1e-9);
 });

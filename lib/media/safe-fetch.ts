@@ -69,7 +69,7 @@ function requestHttps(
     {
       "Accept-Encoding": "identity",
       "User-Agent":
-        "Mozilla/5.0 (compatible; SupasightMediaImporter/1.0; +https://localhost)",
+        "Mozilla/5.0 (compatible; AspectMediaImporter/1.0; +https://localhost)",
       ...headers,
     },
     {

@@ -68,7 +68,7 @@ export default function FitText({
         className={`${fontClassName} block tracking-tighte  mx-auto mix-blend-difference text-white w-max whitespace-nowrap`}
         style={{ fontSize: `${fontSize}px` }}
       >
-        {children}
+        {children} 
       </span>
     </div>
   );

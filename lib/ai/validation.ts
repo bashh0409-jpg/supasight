@@ -1,16 +1,20 @@
 import {
   CANVAS_CROP_SIDES,
+  CANVAS_CURVE_CHANNELS,
   CANVAS_GRADE_FIELDS,
   CANVAS_VIDEO_SPEEDS,
   EMPTY_CANVAS_CROP,
   getCanvasGradeRange,
   MIN_CANVAS_VIDEO_CLIP,
+  type CanvasGradeCurvePoint,
+  type CanvasGradeCurves,
 } from "../canvas-appearance";
 import type {
   AgentAutoLayout,
   AgentCanvasContext,
   AgentCanvasItemContext,
   AgentCrop,
+  AgentDrawingPoint,
   AgentGrade,
   AgentModelResult,
   AgentProposalChange,
@@ -19,8 +23,11 @@ import type {
   AgentVideoEdit,
 } from "./types";
 
-export const MAX_AGENT_CREATED_ITEMS = 40;
+export const MAX_AGENT_CREATED_ITEMS = 120;
+export const MAX_AGENT_DRAWING_POINTS = 128;
 export const MAX_AGENT_TEXT_LENGTH = 4000;
+const AGENT_SHAPE_KINDS = ["Triangle", "Square", "Circle", "Line"] as const;
+const AGENT_DRAWING_PATHS = ["open", "closed", "curve"] as const;
 export const MAX_AGENT_CONTEXT_TEXT_LENGTH = 1000;
 export const MAX_AGENT_QUESTIONS = 3;
 export const MAX_AGENT_QUESTION_OPTIONS = 4;
@@ -42,6 +49,34 @@ function inRange(value: unknown, min: number, max: number): value is number {
 
 function option<T extends string>(value: unknown, options: readonly T[]): T | undefined {
   return options.find((item) => item === value);
+}
+
+function parseAgentDrawingPoints(value: unknown): AgentDrawingPoint[] | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_AGENT_DRAWING_POINTS) {
+    return null;
+  }
+  const points: AgentDrawingPoint[] = [];
+  for (const point of value) {
+    const pair = Array.isArray(point)
+      ? point
+      : isRecord(point) && !Array.isArray(point)
+        ? [point.x, point.y]
+        : null;
+    if (
+      !pair ||
+      pair.length !== 2 ||
+      typeof pair[0] !== "number" ||
+      typeof pair[1] !== "number" ||
+      !Number.isFinite(pair[0]) ||
+      !Number.isFinite(pair[1]) ||
+      Math.abs(pair[0]) > 1_000_000 ||
+      Math.abs(pair[1]) > 1_000_000
+    ) {
+      return null;
+    }
+    points.push([pair[0], pair[1]]);
+  }
+  return points;
 }
 
 export function parseAgentTypography(value: unknown): AgentTypography | null {
@@ -147,11 +182,54 @@ export function parseAgentCrop(value: unknown): AgentCrop | null {
   return Object.keys(result).length > 0 ? result : null;
 }
 
+const MAX_AGENT_CURVE_POINTS = 64;
+
+function parseAgentGradeCurves(value: unknown): CanvasGradeCurves | null {
+  if (!isRecord(value) || Array.isArray(value)) return null;
+  const curves: CanvasGradeCurves = {};
+  for (const [channel, raw] of Object.entries(value)) {
+    if (raw === undefined) continue;
+    const known = CANVAS_CURVE_CHANNELS.find((item) => item === channel);
+    if (
+      !known ||
+      !Array.isArray(raw) ||
+      raw.length < 2 ||
+      raw.length > MAX_AGENT_CURVE_POINTS
+    ) {
+      return null;
+    }
+    const points: CanvasGradeCurvePoint[] = [];
+    for (const point of raw) {
+      if (
+        !Array.isArray(point) ||
+        point.length < 2 ||
+        !inRange(point[0], 0, 100) ||
+        !inRange(point[1], 0, 100)
+      ) {
+        return null;
+      }
+      points.push([point[0], point[1]]);
+    }
+    points.sort((left, right) => left[0] - right[0]);
+    curves[known] = points;
+  }
+  return Object.keys(curves).length > 0 ? curves : null;
+}
+
 export function parseAgentGrade(value: unknown): AgentGrade | null {
   if (!isRecord(value) || Array.isArray(value)) return null;
   const result: AgentGrade = {};
   for (const [key, input] of Object.entries(value)) {
     if (input === undefined) continue;
+    if (key === "curves") {
+      if (isRecord(input) && !Array.isArray(input) && Object.keys(input).length === 0) {
+        continue;
+      }
+      const curves = parseAgentGradeCurves(input);
+      if (!curves) return null;
+      result.curves = curves;
+      continue;
+    }
     const field = CANVAS_GRADE_FIELDS.find((item) => item === key);
     if (!field) return null;
     const range = getCanvasGradeRange(field);
@@ -337,13 +415,13 @@ export function validateAgentModelResult(
       throw new Error("The selected model returned an invalid canvas proposal.");
     }
 
-    const create = option(candidate.create, ["text", "frame"] as const);
+    const create = option(candidate.create, ["text", "frame", "shape", "drawing"] as const);
     if (candidate.create !== undefined && (!create || !AGENT_NEW_KEY_PATTERN.test(candidate.targetKey))) {
       throw new Error("The selected model returned an invalid new canvas item.");
     }
     const styleOnly = !create && styleItems.has(candidate.targetKey);
     const target: Pick<AgentCanvasItemContext, "kind" | "width" | "height"> | undefined = create
-      ? { kind: create, width: 1, height: 1 }
+      ? { kind: create === "shape" || create === "drawing" ? "shape" : create, width: 1, height: 1 }
       : (editableItems.get(candidate.targetKey) ?? styleItems.get(candidate.targetKey));
     if (!target || seenTargets.has(candidate.targetKey)) {
       throw new Error(
@@ -363,6 +441,12 @@ export function validateAgentModelResult(
       "width",
       "height",
       "fill",
+      "shape",
+      "points",
+      "path",
+      "color",
+      "strokeWidth",
+      "noFill",
       "text",
       "typography",
       "autoLayout",
@@ -384,9 +468,54 @@ export function validateAgentModelResult(
       rationale: candidate.rationale.trim(),
     };
     if (create) change.create = create;
+    if (candidate.shape !== undefined) {
+      const shape = create === "shape" ? option(candidate.shape, AGENT_SHAPE_KINDS) : undefined;
+      if (!shape) throw new Error("The selected model returned an invalid shape.");
+      change.shape = shape;
+    }
+    if (create === "shape" && change.shape === undefined) {
+      throw new Error("The selected model returned a new shape without a kind.");
+    }
+    if (candidate.points !== undefined) {
+      const points = create === "drawing" ? parseAgentDrawingPoints(candidate.points) : null;
+      if (!points) throw new Error("The selected model returned an invalid drawing.");
+      change.points = points;
+    }
+    if (create === "drawing" && change.points === undefined) {
+      throw new Error("The selected model returned a new drawing without points.");
+    }
+    if (create === "drawing" && change.path === "closed" && (change.points?.length ?? 0) < 3) {
+      throw new Error("The selected model returned an invalid drawing.");
+    }
+    if (candidate.path !== undefined) {
+      const path = create === "drawing" ? option(candidate.path, AGENT_DRAWING_PATHS) : undefined;
+      if (!path) throw new Error("The selected model returned an invalid drawing path.");
+      change.path = path;
+      if (path === "closed" && (change.points?.length ?? 0) < 3) {
+        throw new Error("The selected model returned an invalid drawing.");
+      }
+    }
+    if (candidate.color !== undefined) {
+      if (create !== "drawing" || typeof candidate.color !== "string" || !HEX.test(candidate.color)) {
+        throw new Error("The selected model returned an invalid drawing color.");
+      }
+      change.color = candidate.color;
+    }
+    if (candidate.strokeWidth !== undefined) {
+      if (create !== "drawing" || !inRange(candidate.strokeWidth, 0.5, 48)) {
+        throw new Error("The selected model returned an invalid drawing stroke.");
+      }
+      change.strokeWidth = candidate.strokeWidth;
+    }
+    if (candidate.noFill !== undefined) {
+      if (create !== "drawing" || candidate.noFill !== true) {
+        throw new Error("The selected model returned an invalid drawing fill.");
+      }
+      change.noFill = true;
+    }
     if (candidate.name !== undefined) {
-      if (create !== "frame" || typeof candidate.name !== "string" || !candidate.name.trim() || candidate.name.length > 100) {
-        throw new Error("The selected model returned an invalid frame name.");
+      if (!create || typeof candidate.name !== "string" || !candidate.name.trim() || candidate.name.length > 100) {
+        throw new Error("The selected model returned an invalid item name.");
       }
       change.name = candidate.name.trim();
     }
@@ -424,7 +553,8 @@ export function validateAgentModelResult(
         target.kind !== "image" &&
         target.kind !== "video" &&
         target.kind !== "frame" &&
-        target.kind !== "text"
+        target.kind !== "text" &&
+        create !== "shape"
       ) {
         throw new Error("The selected model cannot resize this canvas item.");
       }
@@ -460,13 +590,20 @@ export function validateAgentModelResult(
 
     if (candidate.fill !== undefined) {
       if (
-        target.kind !== "frame" ||
+        (target.kind !== "frame" && create !== "shape" && create !== "drawing") ||
         typeof candidate.fill !== "string" ||
         !HEX.test(candidate.fill)
       ) {
         throw new Error("The selected model returned an invalid frame color.");
       }
       change.fill = candidate.fill;
+    }
+    if (
+      create === "drawing" &&
+      (change.path === "closed" || (change.fill && change.path !== "open" && change.path !== "curve")) &&
+      (change.points?.length ?? 0) < 3
+    ) {
+      throw new Error("The selected model returned an invalid drawing.");
     }
 
     if (candidate.text !== undefined) {

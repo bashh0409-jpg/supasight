@@ -40,7 +40,7 @@ export async function generateMetadata({
 
   return createPageMetadata(
     title,
-    "Manage your Supasight projects, notes, and shared workspaces.",
+    "Manage your Aspect projects, notes, and shared workspaces.",
     true,
   );
 }

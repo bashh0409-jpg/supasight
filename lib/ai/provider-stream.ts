@@ -9,10 +9,23 @@ import {
   getImageAttachments,
   getMaxOutputTokens,
   getProviderKey,
+  normalizeAgentConversation,
 } from "./provider";
 import type { AgentModelResult, AgentRequest } from "./types";
 import { validateAgentModelResult } from "./validation";
 import { readSseEvents } from "./sse";
+import {
+  mergeTokenUsage,
+  readTokenUsage,
+  type TokenUsage,
+} from "@/lib/billing/credits";
+
+const EMPTY_USAGE: TokenUsage = { inputTokens: null, outputTokens: null };
+
+export type AgentStreamResult = {
+  result: AgentModelResult;
+  usage: TokenUsage;
+};
 
 type StreamCallbacks = {
   onContextReady: () => void;
@@ -57,8 +70,17 @@ async function postEventStream(
   }
 
   if (!response.ok) {
-    await response.json().catch(() => null);
-    console.error("AI provider request failed:", { status: response.status });
+    const errorBody = await response.json().catch(() => null);
+    const errorMessage =
+      isRecord(errorBody) && isRecord(errorBody.error) && typeof errorBody.error.message === "string"
+        ? errorBody.error.message
+        : isRecord(errorBody) && typeof errorBody.message === "string"
+          ? errorBody.message
+          : null;
+    console.error("AI provider request failed:", {
+      status: response.status,
+      message: errorMessage,
+    });
     const status = response.status === 429 ? 429 : 502;
     throw new AiProviderError(providerFailureMessage(response.status), status);
   }
@@ -150,8 +172,10 @@ async function streamOpenAi(
   );
   let output = "";
   let completed = false;
+  let usage = EMPTY_USAGE;
   for await (const event of readSseEvents(body, signal)) {
     const data = event.data;
+    usage = mergeTokenUsage(usage, readTokenUsage(data));
     if (event.type === "done") {
       completed = true;
       break;
@@ -185,7 +209,7 @@ async function streamOpenAi(
   if (!completed) {
     throw new AiProviderError("The selected model stream ended unexpectedly.", 502);
   }
-  return output;
+  return { output, usage };
 }
 
 async function streamAnthropic(
@@ -231,8 +255,10 @@ async function streamAnthropic(
   );
   let output = "";
   let completed = false;
+  let usage = EMPTY_USAGE;
   for await (const event of readSseEvents(body, signal)) {
     const data = event.data;
+    usage = mergeTokenUsage(usage, readTokenUsage(data));
     if (event.type === "content_block_delta" && isRecord(data?.delta)) {
       const delta = data.delta;
       if (delta.type === "text_delta") {
@@ -255,7 +281,7 @@ async function streamAnthropic(
   if (!completed) {
     throw new AiProviderError("The selected model stream ended unexpectedly.", 502);
   }
-  return output;
+  return { output, usage };
 }
 
 async function streamGoogle(
@@ -290,8 +316,10 @@ async function streamGoogle(
   );
   let output = "";
   let completed = false;
+  let usage = EMPTY_USAGE;
   for await (const event of readSseEvents(body, signal)) {
     const data = event.data;
+    usage = mergeTokenUsage(usage, readTokenUsage(data));
     if (event.type === "done") {
       completed = true;
       break;
@@ -316,7 +344,7 @@ async function streamGoogle(
   if (!completed) {
     throw new AiProviderError("The selected model stream ended unexpectedly.", 502);
   }
-  return output;
+  return { output, usage };
 }
 
 async function streamOpenRouter(
@@ -358,8 +386,10 @@ async function streamOpenRouter(
   );
   let output = "";
   let completed = false;
+  let usage = EMPTY_USAGE;
   for await (const event of readSseEvents(body, signal)) {
     const data = event.data;
+    usage = mergeTokenUsage(usage, readTokenUsage(data));
     if (event.type === "done") {
       completed = true;
       break;
@@ -383,7 +413,7 @@ async function streamOpenRouter(
   if (!completed) {
     throw new AiProviderError("The selected model stream ended unexpectedly.", 502);
   }
-  return output;
+  return { output, usage };
 }
 
 function parseModelResult(output: string, request: AgentRequest) {
@@ -420,17 +450,18 @@ export async function streamCanvasAgentResponse(
   request: AgentRequest,
   signal: AbortSignal,
   callbacks: StreamCallbacks,
-): Promise<AgentModelResult> {
+): Promise<AgentStreamResult> {
+  request = normalizeAgentConversation(request);
   const prompt = buildPrompt(request);
   callbacks.onContextReady();
   const key = getProviderKey(model);
-  let output: string;
+  let streamed: { output: string; usage: TokenUsage };
   switch (model.provider) {
     case "openai":
-      output = await streamOpenAi(model, request, prompt, key, signal, callbacks);
+      streamed = await streamOpenAi(model, request, prompt, key, signal, callbacks);
       break;
     case "anthropic":
-      output = await streamAnthropic(
+      streamed = await streamAnthropic(
         model,
         request,
         prompt,
@@ -440,10 +471,10 @@ export async function streamCanvasAgentResponse(
       );
       break;
     case "google":
-      output = await streamGoogle(model, request, prompt, key, signal, callbacks);
+      streamed = await streamGoogle(model, request, prompt, key, signal, callbacks);
       break;
     case "openrouter":
-      output = await streamOpenRouter(
+      streamed = await streamOpenRouter(
         model,
         request,
         prompt,
@@ -453,5 +484,8 @@ export async function streamCanvasAgentResponse(
       );
       break;
   }
-  return parseModelResult(output, request);
+  return {
+    result: parseModelResult(streamed.output, request),
+    usage: streamed.usage,
+  };
 }

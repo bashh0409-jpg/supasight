@@ -152,6 +152,14 @@ button, a {
   color: #999;
 }
 
+.pricing-card {
+  background-color: color-mix(in srgb, #ebebeb 50%, #eef0ea);
+  box-shadow:
+    0 0 0 1px #00000012,
+    0 1px 2px #0000000d,
+    0 3px 8px #0000000d;
+}
+
 .modal-backdrop-enter {
   animation: modal-backdrop-enter 220ms ease-out both;
 }

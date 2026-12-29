@@ -16,7 +16,7 @@ import {
   parseAgentCanvasContext,
   parseAgentHistory,
 } from "@/lib/ai/agent-request";
-import { getAiModel } from "@/lib/ai/models";
+import { isAiModelSelectionId } from "@/lib/ai/models";
 import { createClient } from "@/lib/supabase/client";
 import type { AgentRequest } from "@/lib/ai/types";
 import { parseAgentQuestions } from "@/lib/ai/validation";
@@ -42,13 +42,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseSavedRequest(value: unknown, projectId: string | null) {
-  const model =
-    isRecord(value) && typeof value.modelId === "string"
-      ? getAiModel(value.modelId)
+  const modelId =
+    isRecord(value) &&
+    typeof value.modelId === "string" &&
+    isAiModelSelectionId(value.modelId)
+      ? value.modelId
       : null;
   if (
     !isRecord(value) ||
-    !model ||
+    !modelId ||
     value.projectId !== projectId ||
     typeof value.prompt !== "string" ||
     value.prompt.length > MAX_AGENT_PROMPT_LENGTH
@@ -63,7 +65,7 @@ function parseSavedRequest(value: unknown, projectId: string | null) {
   );
   if (!history || !context || !attachments) return null;
   return {
-    modelId: model.id,
+    modelId,
     projectId,
     prompt: value.prompt,
     history,

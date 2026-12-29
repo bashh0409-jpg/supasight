@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import ReactMarkdown from "react-markdown";
 import {
@@ -41,6 +42,7 @@ type ConversationPanelProps = {
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   canAnswerQuestions: boolean;
   onAnswerQuestions: (messageId: string, reply: string) => void;
+  footer?: ReactNode;
 };
 
 export default function ConversationPanel({
@@ -65,6 +67,7 @@ export default function ConversationPanel({
   onRestoreCheckpoint,
   canAnswerQuestions,
   onAnswerQuestions,
+  footer,
 }: ConversationPanelProps) {
   const [hasConversationContentAbove, setHasConversationContentAbove] =
     useState(false);
@@ -190,7 +193,7 @@ export default function ConversationPanel({
       behavior: "smooth",
       block: "end",
     });
-  }, [messages, isGenerating]);
+  }, [messages, isGenerating, footer]);
 
   useEffect(() => {
     const conversation = conversationRef.current;
@@ -211,7 +214,7 @@ export default function ConversationPanel({
         ref={conversationRef}
         role="log"
         aria-label="Conversation"
-        className="min-h-0 w-full overflow-y-auto px-2 py-3"
+        className="h-full min-h-0 w-full overflow-y-auto px-2 py-3"
         onScroll={(event) => updateConversationFades(event.currentTarget)}
       >
         <div
@@ -487,6 +490,7 @@ export default function ConversationPanel({
               onStop={onStop}
             />
           )}
+          {footer ? <div className="mt-auto">{footer}</div> : null}
           <div ref={messagesEndRef} />
         </div>
       </div>

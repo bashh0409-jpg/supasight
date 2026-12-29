@@ -51,17 +51,13 @@ export default function Home() {
             data-scroll
           />
 
-          <FitText
-            className="font-semibold -z-1 mx-auto w-full"
-          >
-            IMAGERY
+          <FitText className="font-semibold  uppercase -z-1 mx-auto w-full">
+          aspect
           </FitText>
         </div>
-
-
       </div>
-        <div className="text-black">Gello</div>
-  <Footer />
+      <div className="text-black">Gello</div>
+      <Footer />
     </div>
   );
 }

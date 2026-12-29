@@ -434,6 +434,8 @@ export type CanvasAgentPreview = {
   after: CanvasSnapshot;
   projectId: string | null;
   transientImageIds: string[];
+  undoHistoryLength: number;
+  redoHistory: CanvasHistoryEntry[];
 };
 
 export type CanvasImageRow = {

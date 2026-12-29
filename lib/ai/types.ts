@@ -27,6 +27,10 @@ export type AgentAutoLayout = {
 
 export type AgentSizing = "fixed" | "hug" | "fill";
 
+export type AgentShapeKind = "Triangle" | "Square" | "Circle" | "Line";
+export type AgentDrawingPath = "open" | "closed" | "curve";
+export type AgentDrawingPoint = [number, number];
+
 export type AgentCrop = {
   top?: number;
   right?: number;
@@ -34,7 +38,12 @@ export type AgentCrop = {
   left?: number;
 };
 
-export type AgentGrade = Partial<Record<string, number>>;
+export type AgentGrade = {
+  [field: string]:
+    | number
+    | Partial<Record<"luma" | "red" | "green" | "blue", [number, number][]>>
+    | undefined;
+};
 
 export type AgentVideoEdit = {
   start?: number;
@@ -89,7 +98,7 @@ export type AgentCanvasChange = {
   targetKey: string;
   targetName: string;
   rationale: string;
-  create?: "text" | "frame";
+  create?: "text" | "frame" | "shape" | "drawing";
   name?: string;
   parentKey?: string;
   x?: number;
@@ -97,6 +106,12 @@ export type AgentCanvasChange = {
   width?: number;
   height?: number;
   fill?: string;
+  shape?: AgentShapeKind;
+  points?: AgentDrawingPoint[];
+  path?: AgentDrawingPath;
+  color?: string;
+  strokeWidth?: number;
+  noFill?: boolean;
   text?: string;
   typography?: AgentTypography;
   autoLayout?: AgentAutoLayout | null;

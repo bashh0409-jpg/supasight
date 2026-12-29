@@ -3,7 +3,13 @@ import { ArrowUp, CircleStop, LoaderCircle, Square, X } from "lucide-react";
 import type { Attachment } from "./types";
 import { useVoiceInput } from "./use-voice-input";
 import { MAX_AGENT_PROMPT_LENGTH } from "@/lib/ai/agent-request";
-import { AI_MODELS, getAiModel, type AiModelId } from "@/lib/ai/models";
+import {
+  AI_MODELS,
+  AUTO_MODEL_ID,
+  isAiModelSelectionId,
+  type AiModelId,
+  type AiModelSelectionId,
+} from "@/lib/ai/models";
 import { appendTranscript } from "@/lib/ai/voice";
 
 type PromptComposerProps = {
@@ -14,8 +20,9 @@ type PromptComposerProps = {
   isApplyingChanges: boolean;
   conversationReady: boolean;
   isEditingMessage: boolean;
-  selectedModelId: AiModelId;
-  onModelChange: (modelId: AiModelId) => void;
+  selectedModelId: AiModelSelectionId;
+  allowedModelIds?: AiModelId[];
+  onModelChange: (modelId: AiModelSelectionId) => void;
   onPromptChange: (value: string) => void;
   onResetPlaceholder: () => void;
   onFilesSelected: (files: File[]) => void;
@@ -33,6 +40,7 @@ export default function PromptComposer({
   conversationReady,
   isEditingMessage,
   selectedModelId,
+  allowedModelIds,
   onModelChange,
   onPromptChange,
   onResetPlaceholder,
@@ -334,22 +342,31 @@ export default function PromptComposer({
             aria-label="AI model"
             value={selectedModelId}
             onChange={(event) => {
-              const model = getAiModel(event.target.value);
-              if (model) onModelChange(model.id);
+              if (isAiModelSelectionId(event.target.value)) {
+                onModelChange(event.target.value);
+              }
             }}
             disabled={
               isGenerating || isEditingMessage || !conversationReady
             }
           className="h-5 min-w-0 max-w-15 cursor-pointer appearance-none truncate rounded bg-transparent px-1 text-[10px] text-white outline-none hover:bg-white/10 disabled:cursor-default disabled:opacity-50">
-            {AI_MODELS.map((model) => (
-              <option
-                key={model.id}
-                value={model.id}
-                className="bg-[#333]  text-white"
-              >
-                {model.label}
-              </option>
-            ))}
+            <option value={AUTO_MODEL_ID} className="bg-[#333] text-white">
+              Auto
+            </option>
+            {AI_MODELS.map((model) => {
+              const allowed =
+                !allowedModelIds || allowedModelIds.includes(model.id);
+              return (
+                <option
+                  key={model.id}
+                  value={model.id}
+                  disabled={!allowed}
+                  className="bg-[#333]  text-white"
+                >
+                  {allowed ? model.label : `${model.label} · Pro`}
+                </option>
+              );
+            })}
           </select>
           <button
             type="button"

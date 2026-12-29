@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
-export const SITE_NAME = "Supasight";
-export const DEFAULT_SITE_TITLE = "Supasight — Visual workspace";
+export const SITE_NAME = "Aspect";
+export const DEFAULT_SITE_TITLE = "Aspect — Visual workspace";
 export const SITE_DESCRIPTION =
   "A visual workspace for collecting inspiration, organizing ideas, and shaping creative projects.";
 

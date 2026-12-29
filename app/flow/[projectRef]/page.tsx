@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 
 const CANVAS_TITLE = "Canvas";
 const CANVAS_DESCRIPTION =
-  "An interactive canvas in your Supasight visual workspace.";
+  "An interactive canvas in your Aspect visual workspace.";
 
 function getCanvasMetadata() {
   return createPageMetadata(CANVAS_TITLE, CANVAS_DESCRIPTION, true);

@@ -1,6 +1,13 @@
 import { AiProviderError } from "@/lib/ai/provider";
 import { transcribeVoice } from "@/lib/ai/transcribe";
 import { isVoiceWav, MAX_VOICE_BYTES } from "@/lib/ai/voice";
+import {
+  beginTranscribeBilling,
+  releaseCredits,
+  settleCredits,
+} from "@/lib/billing/account";
+import { TRANSCRIBE_CREDITS } from "@/lib/billing/credits";
+import { BillingError } from "@/lib/billing/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export const maxDuration = 60;
@@ -80,9 +87,19 @@ export async function POST(request: Request) {
         429,
       );
     }
-    const text = await transcribeVoice(audio, AbortSignal.any([request.signal, timeout]));
-    return json({ text });
+    const reservation = await beginTranscribeBilling();
+    try {
+      const text = await transcribeVoice(audio, AbortSignal.any([request.signal, timeout]));
+      await settleCredits(reservation.id, TRANSCRIBE_CREDITS);
+      return json({ text });
+    } catch (error) {
+      await releaseCredits(reservation.id).catch(() => undefined);
+      throw error;
+    }
   } catch (error) {
+    if (error instanceof BillingError) {
+      return json({ error: error.message }, error.status);
+    }
     if (error instanceof AiProviderError) {
       return json({ error: error.message }, error.status);
     }

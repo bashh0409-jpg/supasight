@@ -10,6 +10,7 @@ import { hasCanvasLayerTransformChanged } from "@/lib/canvas-layout";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
 import {
   toCanvasImageRow,
+  type CanvasAgentPreview,
   type CanvasHistoryEntry,
   type CanvasImage,
   type CanvasShape,
@@ -42,6 +43,7 @@ type UseCanvasHistoryOptions = {
   redoHistoryRef: RefObject<CanvasHistoryEntry[]>;
   applyingCanvasHistoryRef: RefObject<boolean>;
   deletingCanvasImageIdsRef: RefObject<Set<string>>;
+  agentCanvasPreviewRef: RefObject<CanvasAgentPreview | null>;
   agentCanvasCheckpointsRef: RefObject<
     Map<string, { projectId: string | null; snapshot: CanvasSnapshot }>
   >;
@@ -79,6 +81,7 @@ export function useCanvasHistory({
   redoHistoryRef,
   applyingCanvasHistoryRef,
   deletingCanvasImageIdsRef,
+  agentCanvasPreviewRef,
   agentCanvasCheckpointsRef,
   isUploadingImages,
   isImportingLink,
@@ -400,6 +403,21 @@ export function useCanvasHistory({
       isSavingCanvasImagePosition ||
       pendingCanvasImageDeletes > 0 ||
       deletingCanvasImageIdsRef.current.size > 0
+    ) {
+      return;
+    }
+    const preview = agentCanvasPreviewRef.current;
+    if (
+      preview &&
+      direction === "undo" &&
+      undoHistoryRef.current.length <= preview.undoHistoryLength
+    ) {
+      return;
+    }
+    if (
+      preview &&
+      direction === "redo" &&
+      redoHistoryRef.current.length <= preview.redoHistory.length
     ) {
       return;
     }

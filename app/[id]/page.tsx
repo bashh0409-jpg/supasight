@@ -893,6 +893,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     changeCanvasZoom,
     centerCanvasContent,
     fitCanvasContent,
+    fitCanvasItems,
     snapCanvasPosition,
     getCanvasPosition,
     getCanvasCenterPosition,
@@ -1044,7 +1045,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     (shapes: CanvasShape[], images: CanvasImage[]) => {
       if (
         applyingCanvasHistoryRef.current ||
-        agentCanvasPreviewRef.current ||
         !canvasStateLoadedRef.current ||
         !canvasImagesLoadedRef.current
       ) {
@@ -1391,7 +1391,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
   useEffect(() => {
     const flushPending = (keepalive: boolean) => {
-      if (autoLayoutImageIdsRef.current.size === 0 || agentCanvasPreviewRef.current) return;
+      if (autoLayoutImageIdsRef.current.size === 0) return;
       flushAutoLayoutImagesRef.current(keepalive);
     };
     const onVisibilityChange = () => {
@@ -1478,6 +1478,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     redoHistoryRef,
     applyingCanvasHistoryRef,
     deletingCanvasImageIdsRef,
+    agentCanvasPreviewRef,
     agentCanvasCheckpointsRef,
     isUploadingImages,
     isImportingLink,
@@ -1519,6 +1520,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     canvasImagesRef,
     deletingCanvasImageIdsRef,
     applyingCanvasHistoryRef,
+    undoHistoryRef,
+    redoHistoryRef,
     canvasStateChangeRef,
     canvasStateSavedChangeRef,
     canvasStateSaveQueueRef,
@@ -1532,6 +1535,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     getCanvasSnapshot,
     applyCanvasSnapshotToMemory,
     recordCanvasHistory,
+    updateCanvasHistoryAvailability,
     restoreCanvasSnapshot,
     snapCanvasPosition,
     scheduleCanvasStateSave,
@@ -1539,6 +1543,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     removeIncompleteCanvasMedia,
     setIsApplyingCanvasHistory,
     setCanvasError,
+    fitCanvasItems,
   });
 
   const initializeLoadedFrameMembership = useCallback(() => {
@@ -1978,7 +1983,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (
       isCanvasItemLocked(selectedCanvasItem) ||
       applyingCanvasHistoryRef.current ||
-      agentCanvasPreviewRef.current ||
       isUploadingImages ||
       isImportingLink ||
       !selectedCanvasItem?.startsWith("shape:")
@@ -2106,7 +2110,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           !latest.autoHeight ||
           latest.sizeUnit === "fit" ||
           applyingCanvasHistoryRef.current ||
-          agentCanvasPreviewRef.current ||
           !entry ||
           undoHistoryRef.current.at(-1) !== entry
         ) {
@@ -2245,7 +2248,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   function moveCanvasLayerItems(keys: string[], drop: CanvasLayerDrop) {
     if (
       applyingCanvasHistoryRef.current ||
-      agentCanvasPreviewRef.current ||
       isUploadingImages ||
       isImportingLink ||
       isSavingCanvasImagePosition ||
@@ -2287,7 +2289,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   function setCanvasLayerFlag(keys: string[], flag: "locked" | "hidden", value?: boolean) {
     if (
       applyingCanvasHistoryRef.current ||
-      agentCanvasPreviewRef.current ||
       isUploadingImages ||
       isImportingLink ||
       isSavingCanvasImagePosition ||
@@ -2348,7 +2349,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (
       selectedCanvasItems.some(isCanvasItemLocked) ||
       applyingCanvasHistoryRef.current ||
-      agentCanvasPreviewRef.current ||
       isUploadingImages ||
       isImportingLink ||
       canvasDragRef.current ||
@@ -2408,7 +2408,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (
       selectedCanvasItems.some(isCanvasItemLocked) ||
       applyingCanvasHistoryRef.current ||
-      agentCanvasPreviewRef.current ||
       isUploadingImages ||
       isImportingLink ||
       canvasDragRef.current ||
@@ -2584,7 +2583,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     if (
       selectedCanvasItems.some(isCanvasItemLocked) ||
       applyingCanvasHistoryRef.current ||
-      agentCanvasPreviewRef.current ||
       isUploadingImages ||
       isImportingLink ||
       canvasDragRef.current ||
@@ -2659,7 +2657,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       const shapeId = Number(selectedCanvasItem.slice("shape:".length));
       const basic = canvasStateRef.current.shapes.find((shape) => shape.id === shapeId);
       if (basic?.kind === "Note" || basic?.kind === "Drawing") {
-        if (agentCanvasPreviewRef.current || canvasDragRef.current) return;
+        if (canvasDragRef.current) return;
         const { fill, strokeWidth, shapeFill, fillEnabled, strokeEnabled, ...size } = update;
         const locked = Boolean(basic.aspectLocked);
         const next = fixCanvasSizing(
@@ -2699,7 +2697,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         return;
       }
       if (basic && isCanvasBasicShape(basic)) {
-        if (agentCanvasPreviewRef.current || canvasDragRef.current) return;
+        if (canvasDragRef.current) return;
         const locked = Boolean(basic.aspectLocked);
         const next = fixCanvasSizing(
           { ...basic, ...update },
@@ -3397,7 +3395,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (
-      (applyingCanvasHistoryRef.current && !agentCanvasPreviewRef.current) ||
+      applyingCanvasHistoryRef.current ||
       isImportingLink ||
       isUploadingImages ||
       isSavingCanvasImagePosition
@@ -3438,15 +3436,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       commitCanvasTextEdit();
     }
     if (eventTarget?.closest("[data-canvas-text-editing]")) return;
-    if (
-      agentCanvasPreviewRef.current &&
-      (activeTool !== "Select" ||
-        eventTarget?.closest(
-          "[data-canvas-shape-id], [data-canvas-image-id]",
-        ))
-    ) {
-      return;
-    }
     if (activeTool === "Shape" || activeTool === "Text" || activeTool === "Note") {
       return;
     }
@@ -3876,7 +3865,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
     if (activeTool === "Select" && !event.shiftKey) setSelectedCanvasItem(null);
     const marqueeStart = getCanvasDrawingPoint(event.clientX, event.clientY);
-    if (activeTool === "Select" && event.pointerType !== "touch" && marqueeStart && !agentCanvasPreviewRef.current) {
+    if (activeTool === "Select" && event.pointerType !== "touch" && marqueeStart) {
       canvasDragRef.current = {
         kind: "marquee",
         pointerId: event.pointerId,
@@ -3932,7 +3921,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         canvasShape.id === shapeId && (canvasShape.kind === "Text" || canvasShape.kind === "Note"),
     );
     if (!shape || (shape.kind !== "Text" && shape.kind !== "Note")) return;
-    if (shape.kind === "Note" && agentCanvasPreviewRef.current) return;
     if (isCanvasItemLocked(`shape:${shapeId}`)) return;
     if (canvasTextEditRef.current?.id === shapeId) return;
     if (canvasTextEditRef.current) commitCanvasTextEdit();
@@ -6761,7 +6749,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   function canChangeCanvasLayers() {
     return (
       !applyingCanvasHistoryRef.current &&
-      !agentCanvasPreviewRef.current &&
       !isUploadingImages &&
       !isImportingLink &&
       !isSavingImageName &&
@@ -6782,7 +6769,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
   }
 
   function copySelectedCanvasItems() {
-    if (selectedCanvasItems.length === 0 || agentCanvasPreviewRef.current) return false;
+    if (selectedCanvasItems.length === 0) return false;
     flushPendingCanvasEdits();
     const next = createCanvasClipboard(
       getCanvasSnapshot(),
@@ -8338,6 +8325,11 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         onPositionAction={applySelectedCanvasPosition}
         selectedAppearance={selectedCanvasAppearance}
         onUpdateAppearance={updateSelectedCanvasAppearance}
+        loadCanvasMedia={(id) => {
+          const image = canvasImagesRef.current.find((item) => item.id === id);
+          if (!image) return Promise.reject(new Error("Media is unavailable."));
+          return loadCanvasImageBlob(image, projectId);
+        }}
         selectedAutoLayout={selectedCanvasAutoLayout}
         onAutoLayoutAction={applySelectedCanvasAutoLayout}
         folderName={canvasFolderName}

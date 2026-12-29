@@ -9,10 +9,21 @@ import {
   parseAgentCanvasContext,
   parseAgentHistory,
 } from "@/lib/ai/agent-request";
-import { getAiModel } from "@/lib/ai/models";
+import { getAutoModelCandidates, resolveAutoModel } from "@/lib/ai/auto-model";
+import { getAiModel, isAutoModelId } from "@/lib/ai/models";
 import { FalImageError, removeImageBackground } from "@/lib/ai/fal-image";
-import { AiProviderError } from "@/lib/ai/provider";
+import { AiProviderError, hasProviderKey } from "@/lib/ai/provider";
 import { streamCanvasAgentResponse } from "@/lib/ai/provider-stream";
+import {
+  beginAgentBilling,
+  beginBackgroundRemovalBilling,
+  finishAgentBilling,
+  getBillingStatus,
+  releaseCredits,
+  settleCredits,
+} from "@/lib/billing/account";
+import { BACKGROUND_REMOVAL_CREDITS } from "@/lib/billing/credits";
+import { BillingError } from "@/lib/billing/errors";
 import type {
   AgentGeneratedImage,
   AgentResponse,
@@ -221,7 +232,7 @@ function parseRequest(value: unknown): AgentRequest | null {
   if (
     !isRecord(value) ||
     typeof value.modelId !== "string" ||
-    !getAiModel(value.modelId) ||
+    (!isAutoModelId(value.modelId) && !getAiModel(value.modelId)) ||
     (value.projectId !== null &&
       (typeof value.projectId !== "string" ||
         !PROJECT_ID_PATTERN.test(value.projectId))) ||
@@ -300,8 +311,52 @@ export async function POST(request: Request) {
     }
   }
 
-  const model = getAiModel(agentRequest.modelId);
+  let model = getAiModel(agentRequest.modelId);
+  let autoModels: ReturnType<typeof getAutoModelCandidates> | null = null;
+  if (isAutoModelId(agentRequest.modelId)) {
+    try {
+      const billingStatus = await getBillingStatus();
+      const userAttachmentCount = agentRequest.attachments.filter(
+        (attachment) => attachment.name !== "canvas.jpg",
+      ).length;
+      model = resolveAutoModel({
+        allModels: billingStatus.allModels,
+        prompt: agentRequest.prompt,
+        attachmentCount: userAttachmentCount,
+        canvasItemCount: agentRequest.context.items.length,
+      });
+      autoModels = getAutoModelCandidates(
+        model,
+        billingStatus.allModels,
+        hasProviderKey,
+      );
+      model = autoModels[0] ?? model;
+    } catch (error) {
+      const status = error instanceof BillingError ? error.status : 500;
+      const message =
+        error instanceof BillingError
+          ? error.message
+          : "Could not choose an AI model.";
+      return errorResponse(message, status);
+    }
+  }
   if (!model) return errorResponse("Choose a supported AI model.", 400);
+  let activeModel = model;
+
+  let agentReservationId: string | null = null;
+  try {
+    const reservation = await beginAgentBilling(
+      activeModel.id,
+      agentRequest.attachments.length,
+    );
+    agentReservationId = reservation.id;
+  } catch (error) {
+    if (error instanceof BillingError) {
+      return errorResponse(error.message, error.status);
+    }
+    console.error("Could not reserve canvas agent credits:", error);
+    return errorResponse("Could not check AI credits.", 500);
+  }
 
   const providerController = new AbortController();
   let clientDisconnected = false;
@@ -346,50 +401,103 @@ export async function POST(request: Request) {
 
       void (async () => {
         try {
-          const result = await streamCanvasAgentResponse(
-            model,
-            agentRequest,
-            providerController.signal,
-            {
-              onContextReady: () => {
-                if (!contextStepOpen) return;
-                send({ type: "step_end", id: contextStepId });
-                contextStepOpen = false;
-              },
-              onThinkingDelta: (text) => {
-                if (!thinkingStepOpen) {
-                  const stepId = crypto.randomUUID();
-                  thinkingStepId = stepId;
-                  thinkingStepOpen = true;
-                  send({
-                    type: "step_start",
-                    id: stepId,
-                    kind: "thinking",
-                    title: "Model thinking summary",
-                  });
+          const candidates = autoModels?.length ? autoModels : [activeModel];
+          let streamed: Awaited<ReturnType<typeof streamCanvasAgentResponse>> | null =
+            null;
+          let lastError: unknown = null;
+          for (const [index, candidate] of candidates.entries()) {
+            try {
+              if (index > 0) {
+                if (agentReservationId) {
+                  await releaseCredits(agentReservationId).catch(() => undefined);
+                  agentReservationId = null;
                 }
-                if (thinkingStepId) {
-                  send({ type: "delta", id: thinkingStepId, text });
-                }
-              },
-              onResponseDelta: (text) => {
-                if (thinkingStepOpen && thinkingStepId) {
-                  send({ type: "step_end", id: thinkingStepId });
-                  thinkingStepOpen = false;
-                }
-                if (!responseStepId) {
-                  responseStepId = crypto.randomUUID();
-                  send({
-                    type: "step_start",
-                    id: responseStepId,
-                    kind: "response",
-                    title: "Generating response",
-                  });
-                }
-                send({ type: "delta", id: responseStepId, text });
-              },
-            },
-          );
+                const reservation = await beginAgentBilling(
+                  candidate.id,
+                  agentRequest.attachments.length,
+                );
+                agentReservationId = reservation.id;
+                activeModel = candidate;
+              }
+              streamed = await streamCanvasAgentResponse(
+                candidate,
+                agentRequest,
+                providerController.signal,
+                {
+                  onContextReady: () => {
+                    if (!contextStepOpen) return;
+                    send({ type: "step_end", id: contextStepId });
+                    contextStepOpen = false;
+                  },
+                  onThinkingDelta: (text) => {
+                    if (!thinkingStepOpen) {
+                      const stepId = crypto.randomUUID();
+                      thinkingStepId = stepId;
+                      thinkingStepOpen = true;
+                      send({
+                        type: "step_start",
+                        id: stepId,
+                        kind: "thinking",
+                        title: "Model thinking summary",
+                      });
+                    }
+                    if (thinkingStepId) {
+                      send({ type: "delta", id: thinkingStepId, text });
+                    }
+                  },
+                  onResponseDelta: (text) => {
+                    if (thinkingStepOpen && thinkingStepId) {
+                      send({ type: "step_end", id: thinkingStepId });
+                      thinkingStepOpen = false;
+                    }
+                    if (!responseStepId) {
+                      responseStepId = crypto.randomUUID();
+                      send({
+                        type: "step_start",
+                        id: responseStepId,
+                        kind: "response",
+                        title: "Generating response",
+                      });
+                    }
+                    send({ type: "delta", id: responseStepId, text });
+                  },
+                },
+              );
+              lastError = null;
+              break;
+            } catch (error) {
+              lastError = error;
+              const canFallback =
+                Boolean(autoModels) &&
+                index < candidates.length - 1 &&
+                !providerController.signal.aborted &&
+                (error instanceof AiProviderError || error instanceof BillingError);
+              if (!canFallback) throw error;
+              console.error(
+                "Canvas agent Auto fallback:",
+                candidate.id,
+                error instanceof Error ? error.message : "Unknown error",
+              );
+            }
+          }
+          if (!streamed) {
+            throw lastError instanceof Error
+              ? lastError
+              : new AiProviderError(
+                  "Could not get a response from the selected model.",
+                  502,
+                );
+          }
+          const result = streamed.result;
+          if (agentReservationId) {
+            await finishAgentBilling(
+              agentReservationId,
+              activeModel.id,
+              streamed.usage,
+              agentRequest.attachments.length,
+            );
+            agentReservationId = null;
+          }
           clearTimeout(timeout);
           if (clientDisconnected) return;
           if (thinkingStepOpen && thinkingStepId) {
@@ -408,7 +516,10 @@ export async function POST(request: Request) {
               kind: "tool",
               title: "Removing image background",
             });
+            let backgroundReservationId: string | null = null;
             try {
+              const reservation = await beginBackgroundRemovalBilling();
+              backgroundReservationId = reservation.id;
               const generatedImage = await runRemoveBackground(
                 supabase,
                 auth.claims.sub,
@@ -416,9 +527,17 @@ export async function POST(request: Request) {
                 action.targetKey,
                 (message) => send({ type: "delta", id: stepId, text: message }),
               );
+              await settleCredits(
+                backgroundReservationId,
+                BACKGROUND_REMOVAL_CREDITS,
+              );
+              backgroundReservationId = null;
               generatedImages.push(generatedImage);
               send({ type: "step_end", id: stepId });
             } catch (error) {
+              if (backgroundReservationId) {
+                await releaseCredits(backgroundReservationId).catch(() => undefined);
+              }
               send({
                 type: "step_end",
                 id: stepId,
@@ -443,7 +562,11 @@ export async function POST(request: Request) {
                 targetName: change.create
                   ? change.create === "frame"
                     ? `New frame: ${change.name ?? "Frame"}`
-                    : `New text: ${(change.text ?? "").slice(0, 40)}`
+                    : change.create === "shape"
+                      ? `New ${change.shape?.toLowerCase() ?? "shape"}`
+                      : change.create === "drawing"
+                        ? "New drawing"
+                        : `New text: ${(change.text ?? "").slice(0, 40)}`
                   :
                   (result.actions.some(
                     (action) => action.targetKey === change.targetKey,
@@ -458,8 +581,12 @@ export async function POST(request: Request) {
           });
           send({ type: "done" });
         } catch (error) {
+          if (agentReservationId) {
+            await releaseCredits(agentReservationId).catch(() => undefined);
+            agentReservationId = null;
+          }
           if (clientDisconnected) return;
-          if (!timedOut && !(error instanceof AiProviderError)) {
+          if (!timedOut && !(error instanceof AiProviderError) && !(error instanceof BillingError)) {
             console.error(
               "Could not generate canvas agent response:",
               error instanceof Error ? error.name : "Unknown error",
@@ -467,7 +594,7 @@ export async function POST(request: Request) {
           }
           const message = timedOut
             ? "The model request timed out. Please try again."
-            : error instanceof AiProviderError
+            : error instanceof AiProviderError || error instanceof BillingError
               ? error.message
               : error instanceof FalImageError
                 ? error.message

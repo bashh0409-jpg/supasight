@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { NotificationProvider } from "./components/NotificationProvider";
 import { ProjectTransitionProvider } from "./components/ProjectTransition";
+import ConnectionStatusBanner from "./components/ConnectionStatusBanner";
 import SmallScreenNotice from "./components/SmallScreenNotice";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import {
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <ProjectTransitionProvider>{children}</ProjectTransitionProvider>
           </NotificationProvider>
         </div>
+        <ConnectionStatusBanner />
         <SmallScreenNotice />
       </body>
     </html>

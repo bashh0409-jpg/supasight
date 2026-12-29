@@ -12,7 +12,7 @@ function normalizeCanvasColor(value: unknown): string | null {
 export type CanvasPoint = { x: number; y: number };
 
 export type CanvasDrawingMode = "Brush" | "Pen";
-export type CanvasDrawingPath = "open" | "closed";
+export type CanvasDrawingPath = "open" | "closed" | "curve";
 
 export type CanvasDrawingShape = {
   id: number;
@@ -169,6 +169,17 @@ export function createCanvasPenDrawing(
   return drawing ? { ...drawing, path: closed ? "closed" : "open" } : null;
 }
 
+export function createCanvasCurveDrawing(
+  id: number,
+  points: readonly CanvasPoint[],
+  color: string,
+  strokeWidth: number,
+): CanvasDrawingShape | null {
+  if (points.length < 2) return null;
+  const drawing = createCanvasDrawing(id, points.slice(0, MAX_CANVAS_DRAWING_POINTS), color, strokeWidth, 0);
+  return drawing ? { ...drawing, path: "curve" } : null;
+}
+
 export function getCanvasDrawingFill(shape: CanvasDrawingShape) {
   return shape.path === "closed" && !shape.noFill ? (shape.fill ?? shape.color) : undefined;
 }
@@ -238,6 +249,7 @@ export function moveCanvasDrawingPoint(
 
 export function getCanvasDrawingShapePath(shape: CanvasDrawingShape) {
   const points = getCanvasDrawingPoints(shape);
+  if (shape.path === "curve") return getCanvasDrawingPath(points);
   if (shape.path) return getCanvasPenPath(points, shape.path === "closed");
   return getCanvasDrawingPath(points);
 }
@@ -263,7 +275,7 @@ export function normalizeCanvasDrawing(value: Record<string, unknown>): CanvasDr
     width: value.width,
     height: value.height,
     points: points.map((point: number) => Math.min(1, Math.max(0, point))),
-    ...(value.path === "open" || value.path === "closed" ? { path: value.path } : {}),
+    ...(value.path === "open" || value.path === "closed" || value.path === "curve" ? { path: value.path } : {}),
     color: normalizeCanvasColor(value.color) ?? DEFAULT_CANVAS_DRAWING_COLOR,
     ...(value.path === "closed" && value.noFill === true ? { noFill: true } : {}),
     ...(value.noStroke === true ? { noStroke: true } : {}),
