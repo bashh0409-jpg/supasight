@@ -91,32 +91,32 @@ export default function BillingInfoRow({
         ? [{ product: "studio-monthly" as const, label: "Upgrade to Studio" }]
         : [];
   const periodEnd = new Date(status.periodEndsAt);
-  const nextBillingDate = Number.isNaN(periodEnd.getTime())
+  const creditsResetDate = Number.isNaN(periodEnd.getTime())
     ? null
     : periodEnd.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
         year: "numeric",
       });
-  const currentPlanMessage = `You are currently on the ${plan.name} plan. It includes ${projectLimitLabel(plan.projectLimit)}, ${formatStorageBytes(plan.storageBytes)} storage, and ${formatCredits(plan.monthlyCredits)} AI credits each month.`;
-  const usageMessage = `You have used ${monthlyUsedPercent}% of your monthly credits (${formatCredits(monthlyUsed)} of ${formatCredits(status.monthlyAllowance)}). ${formatCredits(status.remainingCredits)} credits left${
+  const currentPlanMessage = `You are currently on the ${plan.name} plan. It includes ${projectLimitLabel(plan.projectLimit)}, ${formatStorageBytes(plan.storageBytes)} storage, and ${formatCredits(plan.monthlyCredits)} tokens each month.`;
+  const usageMessage = `You have used ${monthlyUsedPercent}% of your monthly tokens (${formatCredits(monthlyUsed)} of ${formatCredits(status.monthlyAllowance)}). ${formatCredits(status.remainingCredits)} tokens left${
     status.extraCredits > 0
-      ? `, including ${formatCredits(status.extraCredits)} top-up credits`
+      ? `, including ${formatCredits(status.extraCredits)} top-up tokens`
       : ""
   }.`;
   const storageMessage = `${plan.name} includes ${formatStorageBytes(status.storageLimitBytes)}. You are using ${formatStorageBytes(status.storageBytes)}.`;
   const topupMessage = status.canBuyTopups
-    ? `You have ${formatCredits(status.extraCredits)} extra credits. Top-ups stay available after monthly credits run out.`
-    : "Credit top-ups are available on Pro and Studio.";
+    ? `You have ${formatCredits(status.extraCredits)} extra tokens. Top-ups stay available after monthly tokens run out.`
+    : "Token top-ups are available on Pro and Studio.";
   const cards = [
-    { id: "credits", title: "Current plan", message: currentPlanMessage },
+    { id: "credits", title: "Current Plan", message: currentPlanMessage },
     { id: "projects", title: "Usage", message: usageMessage },
     { id: "storage", title: "Storage", message: storageMessage },
-    { id: "topups", title: "Credit top-ups", message: topupMessage },
+    { id: "topups", title: "Token Top-Ups", message: topupMessage },
   ] as const;
 
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-2 xl:grid-cols-3">
       {cards.map((card) => (
         <div
           key={card.id}
@@ -129,18 +129,15 @@ export default function BillingInfoRow({
             <p className="line-clamp-10 text-xs font-semibold leading-tight mute">
               {card.message}
             </p>
-            {card.id === "credits" && nextBillingDate ? (
+            {card.id === "credits" && creditsResetDate ? (
               <p className="mt-3 line-clamp-10 text-xs font-semibold leading-tight mute">
-                {status.plan === "free"
-                  ? "Credits reset"
-                  : "Next billing date"}
-                : {nextBillingDate}
+                Tokens reset: {creditsResetDate}
               </p>
             ) : null}
             {card.id === "projects" ? (
               <div className="mt-3 flex flex-col gap-2">
                 <UsageGraph
-                  label="AI credits"
+                  label="Tokens"
                   value={`${formatCredits(monthlyUsed)} / ${formatCredits(status.monthlyAllowance)}`}
                   percent={usagePercent(monthlyUsed, status.monthlyAllowance)}
                 />
@@ -157,14 +154,7 @@ export default function BillingInfoRow({
                       : usagePercent(status.projectCount, status.projectLimit)
                   }
                 />
-                <UsageGraph
-                  label="Storage"
-                  value={`${formatStorageBytes(status.storageBytes)} / ${formatStorageBytes(status.storageLimitBytes)}`}
-                  percent={usagePercent(
-                    status.storageBytes,
-                    status.storageLimitBytes,
-                  )}
-                />
+               
               </div>
             ) : null}
             {card.id === "storage" ? (
@@ -192,9 +182,16 @@ export default function BillingInfoRow({
                       {action.label}
                     </button>
                   </form>
-                ))}
+                ))}{card.id === "credits" && status.plan !== "free" ? (
+              <form action="/api/billing/portal" method="get">
+                <button type="submit" className={actionButtonClass}>
+                  Manage billing
+                </button>
+              </form>
+            ) : null}
               </div>
             ) : null}
+            
             {card.id === "topups" && status.canBuyTopups ? (
               <div className="flex flex-wrap gap-2">
                 {BILLING_TOPUPS.map((topup) => (
@@ -205,7 +202,7 @@ export default function BillingInfoRow({
                   >
                     <input type="hidden" name="product" value={topup.key} />
                     <button type="submit" className={actionButtonClass}>
-                      {topup.credits} credits · ${topup.price}
+                      {topup.credits} tokens · ${topup.price}
                     </button>
                   </form>
                 ))}

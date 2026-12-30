@@ -1,6 +1,7 @@
 import {
   AGENT_IMAGE_TYPES,
   AGENT_TEXT_TYPES,
+  CANVAS_SNAPSHOT_ATTACHMENT_NAME,
   CLIENT_MAX_AGENT_ATTACHMENT_BYTES,
   MAX_AGENT_ATTACHMENTS,
   MAX_AGENT_HISTORY_LENGTH,
@@ -76,6 +77,13 @@ export async function serializeAttachments(
     }
   }
   return serialized;
+}
+
+/** Leaves out the canvas snapshot, which the app adds first by itself. */
+export function getUserAttachments(attachments: AgentAttachment[]) {
+  return attachments.filter(
+    ({ name }, index) => index > 0 || name !== CANVAS_SNAPSHOT_ATTACHMENT_NAME,
+  );
 }
 
 export function parseAgentResponse(

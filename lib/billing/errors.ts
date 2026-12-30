@@ -27,13 +27,15 @@ export function billingErrorFromUnknown(
   }
   const message = error?.message?.trim();
   if (!message) return new BillingError(fallback, 500);
+  // The database calls them credits, but users see them as tokens.
+  const userMessage = message.replace(/\b(?:AI )?credit(s?)\b/g, "token$1");
   if (
     message.includes("project limit") ||
     message.includes("storage limit") ||
     message.includes("AI credits") ||
     message.includes("Qwen only")
   ) {
-    return new BillingError(message, 402);
+    return new BillingError(userMessage, 402);
   }
-  return new BillingError(message, 500);
+  return new BillingError(userMessage, 500);
 }

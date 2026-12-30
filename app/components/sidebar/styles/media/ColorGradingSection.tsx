@@ -286,6 +286,7 @@ const CURVE_LABELS: Record<CanvasGradeCurveChannel, string> = {
 };
 
 type HistogramBins = { red: number[]; green: number[]; blue: number[]; luma: number[] };
+const HISTOGRAM_LOADING_MESSAGE = "Reading selected media…";
 type HistogramState = {
   bins: HistogramBins | null;
   message: string | null;
@@ -457,7 +458,7 @@ function Histogram({
 }) {
   const [state, setState] = useState<HistogramState>({
     bins: null,
-    message: ids.length ? "Reading selected media…" : "Select an image or video to view its histogram.",
+    message: ids.length ? HISTOGRAM_LOADING_MESSAGE : "Select an image or video to view its histogram.",
     shadowClip: false,
     highlightClip: false,
   });
@@ -465,7 +466,9 @@ function Histogram({
   const gradeKey = JSON.stringify(grade);
   const cropKey = JSON.stringify(crop);
   const loadMediaRef = useRef(loadMedia);
-  loadMediaRef.current = loadMedia;
+  useEffect(() => {
+    loadMediaRef.current = loadMedia;
+  });
 
   useEffect(() => {
     let active = true;
@@ -618,7 +621,7 @@ function Histogram({
         : unreadable
           ? "Pixel data is unavailable for this media."
           : pending || sources.length
-            ? "Reading selected media…"
+            ? HISTOGRAM_LOADING_MESSAGE
             : "Select an image or video to view its histogram.";
       const shadowClip = pixels > 0 && shadow / pixels >= HISTOGRAM_CLIP_RATIO;
       const highlightClip = pixels > 0 && highlight / pixels >= HISTOGRAM_CLIP_RATIO;
@@ -721,7 +724,11 @@ function Histogram({
         )}
         {state.message && (
           <p role="status" className="pointer-events-none absolute inset-x-1 bottom-1 text-[9px] font-normal text-white/55">
-           <svg className="size-4 animate-spin" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24px" width="24px" fill="#999"><path d="M8.13,21.21Q6.3,20.43 4.94,19.06Q3.58,17.7 2.79,15.88T2,11.99T2.79,8.11T4.94,4.94T8.13,2.79T12,2q0.43,0 0.71,0.29T13,3q0,0.42-0.29,0.71T12,4Q8.68,4 6.34,6.34T4,12t2.34,5.66T12,20t5.66-2.34T20,12q0-0.43 0.29-0.71T21,11q0.43,0 0.71,0.29T22,12q0,2.05-0.79,3.88t-2.15,3.19t-3.17,2.15T12.01,22T8.13,21.21Z"/></svg>
+            {state.message === HISTOGRAM_LOADING_MESSAGE ? (
+              <svg role="img" aria-label={state.message} className="size-4 animate-spin" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24px" width="24px" fill="#999"><path d="M8.13,21.21Q6.3,20.43 4.94,19.06Q3.58,17.7 2.79,15.88T2,11.99T2.79,8.11T4.94,4.94T8.13,2.79T12,2q0.43,0 0.71,0.29T13,3q0,0.42-0.29,0.71T12,4Q8.68,4 6.34,6.34T4,12t2.34,5.66T12,20t5.66-2.34T20,12q0-0.43 0.29-0.71T21,11q0.43,0 0.71,0.29T22,12q0,2.05-0.79,3.88t-2.15,3.19t-3.17,2.15T12.01,22T8.13,21.21Z"/></svg>
+            ) : (
+              state.message
+            )}
           </p>
         )}
       </div>

@@ -15,7 +15,6 @@ type BottomSheetAnimationOptions = {
   backdropRef: ElementRef;
   panelRef: ElementRef;
   closeButtonRef: ElementRef;
-  controlsRef?: ElementRef;
   onReverseComplete: () => void;
 };
 
@@ -26,7 +25,6 @@ export function useBottomSheetAnimation({
   backdropRef,
   panelRef,
   closeButtonRef,
-  controlsRef,
   onReverseComplete,
 }: BottomSheetAnimationOptions) {
   const timelineRef = useRef<gsap.core.Timeline | null>(null);
@@ -42,18 +40,8 @@ export function useBottomSheetAnimation({
       const backdrop = backdropRef.current;
       const panel = panelRef.current;
       const closeButton = closeButtonRef.current;
-      const controls = controlsRef?.current;
-      if (
-        !modal ||
-        !backdrop ||
-        !panel ||
-        !closeButton ||
-        (controlsRef && !controls)
-      ) {
-        return;
-      }
+      if (!modal || !backdrop || !panel || !closeButton) return;
 
-      const animatedControls = controls ?? closeButton;
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
@@ -61,7 +49,7 @@ export function useBottomSheetAnimation({
       gsap.set(modal, { autoAlpha: 0 });
       gsap.set(backdrop, { autoAlpha: 0 });
       gsap.set(panel, { autoAlpha: 0, yPercent: 100 });
-      gsap.set(animatedControls, { autoAlpha: 0 });
+      gsap.set(closeButton, { autoAlpha: 0 });
 
       const timeline = gsap.timeline({
         paused: true,
@@ -82,7 +70,7 @@ export function useBottomSheetAnimation({
         0,
       );
       timeline.to(
-        animatedControls,
+        closeButton,
         { autoAlpha: 1, duration: reduceMotion ? 0 : 0.3 },
         0.1,
       );

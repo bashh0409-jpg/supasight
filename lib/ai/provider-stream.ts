@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { AiModel } from "./models";
+import { getAiEffort, type AiModel } from "./models";
 import {
   AiProviderError,
   SYSTEM_PROMPT,
@@ -163,7 +163,10 @@ async function streamOpenAi(
         },
       ],
       text: { format: { type: "json_object" } },
-      reasoning: { effort: "low", summary: "auto" },
+      reasoning: {
+        effort: getAiEffort(model, request.effort),
+        summary: "auto",
+      },
       max_output_tokens: getMaxOutputTokens(request, model),
       stream: true,
       store: false,
@@ -249,6 +252,7 @@ async function streamAnthropic(
       ],
       max_tokens: getMaxOutputTokens(request, model),
       thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: getAiEffort(model, request.effort) },
       stream: true,
     },
     signal,
@@ -304,7 +308,7 @@ async function streamGoogle(
       system_instruction: SYSTEM_PROMPT,
       input: getGoogleInput(request, prompt),
       generation_config: {
-        thinking_level: "low",
+        thinking_level: getAiEffort(model, request.effort),
         thinking_summaries: "auto",
         max_output_tokens: getMaxOutputTokens(request, model),
       },
@@ -379,7 +383,10 @@ async function streamOpenRouter(
       ],
       response_format: { type: "json_object" },
       max_completion_tokens: getMaxOutputTokens(request, model),
-      reasoning: { effort: "low", exclude: true },
+      reasoning: {
+        effort: getAiEffort(model, request.effort),
+        exclude: true,
+      },
       stream: true,
     },
     signal,

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -17,6 +18,8 @@ import {
   MAX_CANVAS_ZOOM,
   MIN_CANVAS_ZOOM,
 } from "./canvas-media";
+
+const ZOOM_EASE_MS = 60;
 
 type UseCanvasViewportOptions = {
   projectId: string | null;
@@ -39,6 +42,13 @@ export function useCanvasViewport({
   const canvasPanRef = useRef({ x: 0, y: 0 });
   const canvasZoomRef = useRef(1);
   const [canvasZoom, setCanvasZoom] = useState(1);
+  const canvasZoomMotionRef = useRef<{
+    frame: number;
+    time: number;
+    target: number;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const setCanvasTransformAnimation = useCallback((animate: boolean) => {
     const canvas = canvasRef.current;
@@ -102,34 +112,8 @@ export function useCanvasViewport({
     ],
   );
 
-  const updateCanvasZoom = useCallback(
-    (nextZoom: number, animate = false) => {
-      setCanvasTransformAnimation(animate);
-      const zoom = Math.min(
-        MAX_CANVAS_ZOOM,
-        Math.max(MIN_CANVAS_ZOOM, nextZoom),
-      );
-      canvasZoomRef.current = zoom;
-      updateCanvasRulerTransform(
-        canvasPanRef.current.x,
-        canvasPanRef.current.y,
-        zoom,
-        animate,
-      );
-      canvasStateRef.current = { ...canvasStateRef.current, zoom };
-      setCanvasZoom(zoom);
-      scheduleCanvasStateSave();
-    },
-    [canvasStateRef, scheduleCanvasStateSave, setCanvasTransformAnimation],
-  );
-
-  const setCanvasView = useCallback(
-    (panX: number, panY: number, nextZoom: number, animate = false) => {
-      setCanvasTransformAnimation(animate);
-      const zoom = Math.min(
-        MAX_CANVAS_ZOOM,
-        Math.max(MIN_CANVAS_ZOOM, nextZoom),
-      );
+  const applyCanvasView = useCallback(
+    (panX: number, panY: number, zoom: number, animate = false) => {
       canvasPanRef.current = { x: panX, y: panY };
       canvasZoomRef.current = zoom;
       updateCanvasRulerTransform(panX, panY, zoom, animate);
@@ -139,22 +123,112 @@ export function useCanvasViewport({
         panY,
         zoom,
       };
-      setCanvasZoom(zoom);
       if (canvasWorldRef.current) {
         canvasWorldRef.current.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`;
       }
       if (canvasRef.current) {
+        const gridSize = CANVAS_GRID_SIZE * zoom;
         canvasRef.current.style.backgroundPosition = `${panX}px ${panY}px`;
+        canvasRef.current.style.backgroundSize = `${gridSize}px ${gridSize}px`;
       }
       scheduleCanvasStateSave();
     },
-    [
-      canvasRef,
-      canvasStateRef,
-      canvasWorldRef,
-      scheduleCanvasStateSave,
-      setCanvasTransformAnimation,
-    ],
+    [canvasRef, canvasStateRef, canvasWorldRef, scheduleCanvasStateSave],
+  );
+
+  const stopCanvasZoom = useCallback(() => {
+    if (!canvasZoomMotionRef.current) return;
+    window.cancelAnimationFrame(canvasZoomMotionRef.current.frame);
+    canvasZoomMotionRef.current = null;
+    setCanvasZoom(canvasZoomRef.current);
+  }, []);
+
+  const setCanvasView = useCallback(
+    (panX: number, panY: number, nextZoom: number, animate = false) => {
+      stopCanvasZoom();
+      setCanvasTransformAnimation(animate);
+      const zoom = Math.min(
+        MAX_CANVAS_ZOOM,
+        Math.max(MIN_CANVAS_ZOOM, nextZoom),
+      );
+      applyCanvasView(panX, panY, zoom, animate);
+      setCanvasZoom(zoom);
+    },
+    [applyCanvasView, setCanvasTransformAnimation, stopCanvasZoom],
+  );
+
+  const updateCanvasZoom = useCallback(
+    (nextZoom: number, animate = false) => {
+      setCanvasView(
+        canvasPanRef.current.x,
+        canvasPanRef.current.y,
+        nextZoom,
+        animate,
+      );
+    },
+    [setCanvasView],
+  );
+
+  // Eases toward the target zoom. Each frame moves the DOM directly, because
+  // re-rendering the canvas page on every frame makes pinching stutter.
+  const zoomCanvasAtPoint = useCallback(
+    (clientX: number, clientY: number, factor: number) => {
+      const bounds = canvasRef.current?.getBoundingClientRect();
+      if (!bounds) return;
+
+      const x = clientX - bounds.left - bounds.width / 2;
+      const y = clientY - bounds.top - bounds.height / 2;
+      const target = Math.min(
+        MAX_CANVAS_ZOOM,
+        Math.max(
+          MIN_CANVAS_ZOOM,
+          (canvasZoomMotionRef.current?.target ?? canvasZoomRef.current) * factor,
+        ),
+      );
+      if (canvasZoomMotionRef.current) {
+        Object.assign(canvasZoomMotionRef.current, { target, x, y });
+        return;
+      }
+
+      setCanvasTransformAnimation(false);
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      const step = (time: number) => {
+        const motion = canvasZoomMotionRef.current;
+        if (!motion) return;
+
+        const elapsed = Math.min(64, Math.max(0, time - motion.time));
+        motion.time = time;
+        const current = canvasZoomRef.current;
+        const remaining = Math.log(motion.target / current);
+        const done = reduceMotion || Math.abs(remaining) < 0.001;
+        const zoom = done
+          ? motion.target
+          : current * Math.exp(remaining * (1 - Math.exp(-elapsed / ZOOM_EASE_MS)));
+        const ratio = zoom / current;
+        applyCanvasView(
+          motion.x - (motion.x - canvasPanRef.current.x) * ratio,
+          motion.y - (motion.y - canvasPanRef.current.y) * ratio,
+          zoom,
+        );
+        if (done) {
+          canvasZoomMotionRef.current = null;
+          setCanvasZoom(zoom);
+          return;
+        }
+        startTransition(() => setCanvasZoom(zoom));
+        motion.frame = window.requestAnimationFrame(step);
+      };
+      canvasZoomMotionRef.current = {
+        frame: window.requestAnimationFrame(step),
+        time: performance.now() - 16,
+        target,
+        x,
+        y,
+      };
+    },
+    [applyCanvasView, canvasRef, setCanvasTransformAnimation],
   );
 
   const changeCanvasZoom = useCallback(
@@ -294,8 +368,8 @@ export function useCanvasViewport({
     const bounds = canvasRef.current?.getBoundingClientRect();
     if (!snapToGrid || !bounds) return { x, y };
 
-    const gridOffsetX = bounds.width / (2 * canvasZoom);
-    const gridOffsetY = bounds.height / (2 * canvasZoom);
+    const gridOffsetX = bounds.width / (2 * canvasZoomRef.current);
+    const gridOffsetY = bounds.height / (2 * canvasZoomRef.current);
     return {
       x:
         Math.round((x + gridOffsetX) / CANVAS_GRID_SIZE) * CANVAS_GRID_SIZE -
@@ -312,9 +386,9 @@ export function useCanvasViewport({
 
     return snapCanvasPosition(
       (clientX - bounds.left - bounds.width / 2 - canvasPanRef.current.x) /
-        canvasZoom,
+        canvasZoomRef.current,
       (clientY - bounds.top - bounds.height / 2 - canvasPanRef.current.y) /
-        canvasZoom,
+        canvasZoomRef.current,
     );
   }
 
@@ -329,16 +403,26 @@ export function useCanvasViewport({
 
   useLayoutEffect(() => {
     const canvasWorld = canvasWorldRef.current;
-    canvasZoomRef.current = canvasZoom;
+    // The ref can be ahead of the rendered zoom while a pinch is easing.
+    const zoom = canvasZoomRef.current;
     updateCanvasRulerTransform(
       canvasPanRef.current.x,
       canvasPanRef.current.y,
-      canvasZoom,
+      zoom,
     );
     if (!canvasWorld) return;
 
-    canvasWorld.style.transform = `translate3d(${canvasPanRef.current.x}px, ${canvasPanRef.current.y}px, 0) scale(${canvasZoom})`;
+    canvasWorld.style.transform = `translate3d(${canvasPanRef.current.x}px, ${canvasPanRef.current.y}px, 0) scale(${zoom})`;
   }, [canvasWorldRef, canvasZoom]);
+
+  useEffect(
+    () => () => {
+      if (!canvasZoomMotionRef.current) return;
+      window.cancelAnimationFrame(canvasZoomMotionRef.current.frame);
+      canvasZoomMotionRef.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     updateCanvasRulerTransform(
@@ -355,6 +439,8 @@ export function useCanvasViewport({
     setCanvasPan,
     updateCanvasZoom,
     setCanvasView,
+    zoomCanvasAtPoint,
+    stopCanvasZoom,
     changeCanvasZoom,
     centerCanvasContent,
     fitCanvasContent,

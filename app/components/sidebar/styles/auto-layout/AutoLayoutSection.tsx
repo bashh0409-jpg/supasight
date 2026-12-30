@@ -23,6 +23,7 @@ import SelectField from "../controls/SelectField";
 import StyleField from "../controls/StyleField";
 import StyleSection from "../StyleSection";
 import SpacingField from "./SpacingField";
+import Toggle from "../controls/Toggle";
 
 const DIRECTIONS = [
   { value: "horizontal", label: "Horizontal direction", Icon: ArrowRight },
@@ -62,36 +63,6 @@ const PADDING_SIDES: { side: CanvasPaddingSide; label: string; indicator: string
 
 const ICON_BUTTON =
   "flex h-6 w-6 flex-none items-center justify-center rounded text-white outline-none transition-colors hover:bg-white/20 focus-visible:bg-white/20";
-
-function Toggle({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={`relative h-4 w-7 flex-none rounded-full outline-none transition-colors focus-visible:ring-1 focus-visible:ring-white/60 ${
-        checked ? "bg-sky-500" : "bg-white/20"
-      }`}
-    >
-      <span
-        aria-hidden="true"
-        className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white transition-transform duration-200 ${
-          checked ? "translate-x-3" : ""
-        }`}
-      />
-    </button>
-  );
-}
 
 const ALIGN_BARS = [12, 6, 9];
 

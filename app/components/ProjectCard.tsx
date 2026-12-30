@@ -358,7 +358,7 @@ const ProjectCard = ({
               {error && (
                 <p
                   role="alert"
-                  className="px-2 py-1 text-[10px] leading-4 text-red-600"
+                  className="px-2 py-1 font-semibold text-[10px] leading-4 text-red-600"
                 >
                   {error}
                 </p>
@@ -389,13 +389,13 @@ const ProjectCard = ({
             >
               <p
                 role="alert"
-                className=" my-2 text-xs leading-tight  font-semibold tect-center"
+                className=" my-2 text-xs leading-tight  font-semibold text-center"
               >
                 Rename {currentTitle}
               </p>
               <p
                 role="alert"
-                className=" my-2 text-xs leading-tight mute font-semibold tect-center"
+                className=" my-2 text-xs leading-tight mute font-semibold text-center"
               >
                 This will be the name of your project and will be visible to
                 anyone you share it with.
@@ -416,7 +416,7 @@ const ProjectCard = ({
               {error && (
                 <p
                   role="alert"
-                  className="px-2 pt-2 text-[10px] leading-4 text-red-600"
+                  className="px-2 pt-2 font-semibold text-[10px] leading-4 text-red-600"
                 >
                   {error}
                 </p>

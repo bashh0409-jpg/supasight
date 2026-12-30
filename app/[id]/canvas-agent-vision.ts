@@ -15,7 +15,10 @@ import {
   type CanvasCornerRadii,
 } from "@/lib/canvas-appearance";
 import { hasCanvasMediaEdits, renderCanvasMedia } from "@/lib/canvas-media-render";
-import { CLIENT_MAX_AGENT_ATTACHMENT_BYTES } from "../../lib/ai/agent-request";
+import {
+  CANVAS_SNAPSHOT_ATTACHMENT_NAME,
+  CLIENT_MAX_AGENT_ATTACHMENT_BYTES,
+} from "../../lib/ai/agent-request";
 import { parseColorValue } from "../components/sidebar/styles/controls/color";
 import {
   DEFAULT_CANVAS_TEXT_FONT_FAMILY,
@@ -45,8 +48,6 @@ import {
   type CanvasShape,
   type CanvasSnapshot,
 } from "./canvas-model";
-
-export const CANVAS_SNAPSHOT_ATTACHMENT_NAME = "canvas.jpg";
 
 const SNAPSHOT_MAX_DIMENSION = 1400;
 const SNAPSHOT_MAX_BYTES = 900 * 1024;

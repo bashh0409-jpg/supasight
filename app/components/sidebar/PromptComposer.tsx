@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, CircleStop, LoaderCircle, Square, X } from "lucide-react";
+import AttachmentChip from "./AttachmentChip";
+import ModelPicker from "./ModelPicker";
 import type { Attachment } from "./types";
 import { useVoiceInput } from "./use-voice-input";
 import { MAX_AGENT_PROMPT_LENGTH } from "@/lib/ai/agent-request";
-import {
-  AI_MODELS,
-  AUTO_MODEL_ID,
-  isAiModelSelectionId,
-  type AiModelId,
-  type AiModelSelectionId,
+import type {
+  AiEffort,
+  AiModelId,
+  AiModelSelectionId,
 } from "@/lib/ai/models";
 import { appendTranscript } from "@/lib/ai/voice";
 
@@ -21,8 +21,10 @@ type PromptComposerProps = {
   conversationReady: boolean;
   isEditingMessage: boolean;
   selectedModelId: AiModelSelectionId;
+  efforts: Partial<Record<AiModelId, AiEffort>>;
   allowedModelIds?: AiModelId[];
   onModelChange: (modelId: AiModelSelectionId) => void;
+  onEffortChange: (effort: AiEffort) => void;
   onPromptChange: (value: string) => void;
   onResetPlaceholder: () => void;
   onFilesSelected: (files: File[]) => void;
@@ -40,8 +42,10 @@ export default function PromptComposer({
   conversationReady,
   isEditingMessage,
   selectedModelId,
+  efforts,
   allowedModelIds,
   onModelChange,
+  onEffortChange,
   onPromptChange,
   onResetPlaceholder,
   onFilesSelected,
@@ -59,6 +63,13 @@ export default function PromptComposer({
   const isRecording = voice.status === "recording";
   const isTranscribing = voice.status === "transcribing";
   const voiceActive = voice.status !== "idle";
+  const canSend =
+    conversationReady &&
+    !isGenerating &&
+    !isApplyingChanges &&
+    !isEditingMessage &&
+    !voiceActive &&
+    (prompt.trim().length > 0 || attachments.length > 0);
 
   const [hasPromptAbove, setHasPromptAbove] = useState(false);
   const [hasPromptBelow, setHasPromptBelow] = useState(false);
@@ -126,37 +137,12 @@ export default function PromptComposer({
       {attachments.length > 0 && (
         <div className="mb-1 flex max-w-full gap-1 overflow-x-auto">
           {attachments.map((attachment) => (
-            <div
+            <AttachmentChip
               key={attachment.id}
-              className="inline-flex max-w-[130px] shrink-0 items-center gap-1 overflow-hidden rounded border border-dashed border-white/10 bg-[#444] px-0.5 py-0.5 font-mono text-[10px] font-semibold leading-4 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
-            >
-              {attachment.previewUrl ? (
-                <span
-                  aria-hidden="true"
-                  className="h-4 w-4 shrink-0 rounded bg-cover bg-center"
-                  style={{
-                    backgroundImage: `url("${attachment.previewUrl}")`,
-                  }}
-                />
-              ) : (
-                <span className="h-3 w-3 shrink-0 rounded-[2px] bg-white" />
-              )}
-              
-              <span
-                className="min-w-0 flex-1 truncate"
-                title={attachment.file.name}
-              >
-                {attachment.file.name}
-              </span>
-              <button
-                type="button"
-                aria-label={`Remove ${attachment.file.name}`}
-                className="shrink-0  rounded-xs p-0.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white"
-                onClick={() => onRemoveAttachment(attachment.id)}
-              >
-                <X size={12} />
-              </button>
-            </div>
+              name={attachment.file.name}
+              previewUrl={attachment.previewUrl}
+              onRemove={() => onRemoveAttachment(attachment.id)}
+            />
           ))}
         </div>
       )}
@@ -172,6 +158,19 @@ export default function PromptComposer({
             const value = event.target.value;
             onPromptChange(value);
             if (value.trim().length === 0) onResetPlaceholder();
+          }}
+          onKeyDown={(event) => {
+            // Enter also confirms a word in some keyboards, such as Japanese.
+            if (
+              event.key !== "Enter" ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing
+            ) {
+              return;
+            }
+            event.preventDefault();
+            // The prompt action stops a run in progress, so only call it to send.
+            if (canSend) onPromptAction();
           }}
           placeholder={
             isEditingMessage
@@ -264,7 +263,7 @@ export default function PromptComposer({
             aria-pressed={isRecording}
             onClick={voice.toggle}
             disabled={voiceDisabled || isTranscribing || voice.status === "starting"}
-            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed ${
+            className={`flex h-5 w-5 shrink-0 font-semibold items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed ${
               isRecording
                 ? "bg-red-500/30 text-red-300 hover:bg-red-500/45"
                 : isTranscribing
@@ -334,45 +333,19 @@ export default function PromptComposer({
         </div>
         <div className="flex shrink-0 gap-1">
           {" "}
-          <label className="sr-only" htmlFor="agent-model">
-            AI model
-          </label>
-          <select
-            id="agent-model"
-            aria-label="AI model"
-            value={selectedModelId}
-            onChange={(event) => {
-              if (isAiModelSelectionId(event.target.value)) {
-                onModelChange(event.target.value);
-              }
-            }}
-            disabled={
-              isGenerating || isEditingMessage || !conversationReady
-            }
-          className="h-5 min-w-0 max-w-15 cursor-pointer appearance-none truncate rounded bg-transparent px-1 text-[10px] text-white outline-none hover:bg-white/10 disabled:cursor-default disabled:opacity-50">
-            <option value={AUTO_MODEL_ID} className="bg-[#333] text-white">
-              Auto
-            </option>
-            {AI_MODELS.map((model) => {
-              const allowed =
-                !allowedModelIds || allowedModelIds.includes(model.id);
-              return (
-                <option
-                  key={model.id}
-                  value={model.id}
-                  disabled={!allowed}
-                  className="bg-[#333]  text-white"
-                >
-                  {allowed ? model.label : `${model.label} · Pro`}
-                </option>
-              );
-            })}
-          </select>
+          <ModelPicker
+            selectedModelId={selectedModelId}
+            efforts={efforts}
+            allowedModelIds={allowedModelIds}
+            disabled={isGenerating || isEditingMessage || !conversationReady}
+            onModelChange={onModelChange}
+            onEffortChange={onEffortChange}
+          />
           <button
             type="button"
             title="Open blank panel"
             onClick={onOpenPanel}
-            className="flex hidden h-5 w-5 items-center justify-center rounded-md hover:bg-white/20 text-white transition-colors hover:bg-white/35"
+            className="flex hidde h-5 hidden w- items-center justify-center rounded-md hover:bg-white/20 text-white transition-colors hover:bg-white/35"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -391,13 +364,9 @@ export default function PromptComposer({
             aria-label={isGenerating ? "Stop generation" : "Send prompt"}
             aria-pressed={isGenerating}
             disabled={
-              !conversationReady ||
-              isApplyingChanges ||
-              (isEditingMessage && !isGenerating) ||
-              (voiceActive && !isGenerating) ||
-              (!prompt.trim() && attachments.length === 0 && !isGenerating)
+              isGenerating ? !conversationReady || isApplyingChanges : !canSend
             }
-            className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors ${
+            className={`flex h-5 w-5 items-center font-semibold justify-center rounded-md transition-colors ${
               isGenerating
                 ? "bg-emerald-500/20 text-emerald-300 hover:bg-red-500/35 hover:text-red-300"
                 : prompt.trim() || attachments.length > 0

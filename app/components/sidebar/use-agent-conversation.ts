@@ -16,10 +16,15 @@ import {
   parseAgentCanvasContext,
   parseAgentHistory,
 } from "@/lib/ai/agent-request";
-import { isAiModelSelectionId } from "@/lib/ai/models";
+import {
+  getAiModel,
+  isAiEffort,
+  isAiModelSelectionId,
+} from "@/lib/ai/models";
 import { createClient } from "@/lib/supabase/client";
 import type { AgentRequest } from "@/lib/ai/types";
 import { parseAgentQuestions } from "@/lib/ai/validation";
+import { getUserAttachments } from "./agent-response";
 import type { ConversationMessage } from "./types";
 
 type MessageState = {
@@ -64,8 +69,12 @@ function parseSavedRequest(value: unknown, projectId: string | null) {
     CLIENT_MAX_AGENT_ATTACHMENT_BYTES,
   );
   if (!history || !context || !attachments) return null;
+  const model = getAiModel(modelId);
   return {
     modelId,
+    ...(model && isAiEffort(model, value.effort)
+      ? { effort: value.effort }
+      : {}),
     projectId,
     prompt: value.prompt,
     history,
@@ -104,6 +113,10 @@ function parseSavedMessages(
       id: item.id,
       role: item.role,
       content: item.content,
+      ...(typeof item.createdAt === "string" &&
+      !Number.isNaN(Date.parse(item.createdAt))
+        ? { createdAt: item.createdAt }
+        : {}),
       ...(request ? { request } : {}),
       ...(questions && questions.length > 0 ? { questions } : {}),
     });
@@ -112,11 +125,22 @@ function parseSavedMessages(
 }
 
 function serializeMessages(messages: ConversationMessage[]) {
+  // Every save sends the whole conversation, and canvas snapshots are most of
+  // its size, so only the latest request keeps its snapshot.
+  const latestRequestId = messages.findLast((message) => message.request)?.id;
   return messages.map((message) => {
     const savedMessage: ConversationMessage = { ...message };
     delete savedMessage.checkpointId;
     if (savedMessage.request) {
-      savedMessage.request = { ...savedMessage.request, history: [] };
+      const { attachments } = savedMessage.request;
+      savedMessage.request = {
+        ...savedMessage.request,
+        history: [],
+        attachments:
+          message.id === latestRequestId
+            ? attachments
+            : getUserAttachments(attachments),
+      };
     }
     return savedMessage;
   });
@@ -263,11 +287,13 @@ export function useAgentConversation(projectId: string | null) {
           setErrorState(null);
         }
       })
-      .catch(() => {
+      .catch((saveError: unknown) => {
+        console.error("Could not save the conversation.", saveError);
         if (currentScopeRef.current === scopeKey) {
           setErrorState({
             scopeKey,
-            message: "Could not save this conversation. Check your connection.",
+            message:
+              "Could not save this conversation. The app will try again after your next message.",
           });
         }
       });

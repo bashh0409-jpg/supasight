@@ -46,7 +46,7 @@ function upgradeActions(status: CreditsLimitStatus) {
     return [{ product: "studio-monthly" as const, label: "Upgrade to Studio" }];
   }
   if (status.canBuyTopups) {
-    return [{ product: "credits-500" as const, label: "Buy 500 credits" }];
+    return [{ product: "credits-500" as const, label: "Buy 500 tokens" }];
   }
   return [];
 }
@@ -64,14 +64,14 @@ export default function CreditsLimitNotice({
       ? "Upgrade to Pro or Studio"
       : status.plan === "pro"
         ? "Upgrade to Studio"
-        : "Buy more credits";
+        : "Buy more tokens";
   const resetHint = resetAt
-    ? ` or wait until your credits reset on ${resetAt}.`
+    ? ` or wait until your tokens reset on ${resetAt}.`
     : ".";
-  const title = outOfCredits ? "Credit limit" : "AI credits";
+  const title = outOfCredits ? "Token limit" : "Tokens";
   const message = outOfCredits
-    ? `You've reached your monthly credit limit. ${upgradeHint}${resetHint}`
-    : `Your AI credits are running low. ${status.remainingCredits.toLocaleString("en-US")} left. ${upgradeHint}${resetHint}`;
+    ? `You've reached your monthly token limit. ${upgradeHint}${resetHint}`
+    : `Your tokens are running low. ${status.remainingCredits.toLocaleString("en-US")} left. ${upgradeHint}${resetHint}`;
 
   return (
     <div

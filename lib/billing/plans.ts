@@ -20,7 +20,6 @@ export type BillingPlanDefinition = {
   monthlyCredits: number;
   allModels: boolean;
   topups: boolean;
-  features: string[];
 };
 
 export const BILLING_PLAN_DEFINITIONS: Record<BillingPlan, BillingPlanDefinition> =
@@ -35,12 +34,6 @@ export const BILLING_PLAN_DEFINITIONS: Record<BillingPlan, BillingPlanDefinition
       monthlyCredits: 40,
       allModels: false,
       topups: false,
-      features: [
-        "3 projects",
-        "2 GB storage",
-        "Qwen model",
-        "40 AI credits each month",
-      ],
     },
     pro: {
       id: "pro",
@@ -52,13 +45,6 @@ export const BILLING_PLAN_DEFINITIONS: Record<BillingPlan, BillingPlanDefinition
       monthlyCredits: 800,
       allModels: true,
       topups: true,
-      features: [
-        "50 projects",
-        "50 GB storage",
-        "All AI models",
-        "800 AI credits each month",
-        "Credit top-ups",
-      ],
     },
     studio: {
       id: "studio",
@@ -70,13 +56,6 @@ export const BILLING_PLAN_DEFINITIONS: Record<BillingPlan, BillingPlanDefinition
       monthlyCredits: 2500,
       allModels: true,
       topups: true,
-      features: [
-        "Unlimited projects",
-        "200 GB storage",
-        "All AI models",
-        "2,500 AI credits each month",
-        "Credit top-ups",
-      ],
     },
   };
 

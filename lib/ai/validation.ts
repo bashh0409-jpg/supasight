@@ -484,9 +484,6 @@ export function validateAgentModelResult(
     if (create === "drawing" && change.points === undefined) {
       throw new Error("The selected model returned a new drawing without points.");
     }
-    if (create === "drawing" && change.path === "closed" && (change.points?.length ?? 0) < 3) {
-      throw new Error("The selected model returned an invalid drawing.");
-    }
     if (candidate.path !== undefined) {
       const path = create === "drawing" ? option(candidate.path, AGENT_DRAWING_PATHS) : undefined;
       if (!path) throw new Error("The selected model returned an invalid drawing path.");

@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { normalizeCanvasAppearance, type CanvasAppearance } from "@/lib/canvas-appearance";
 import { renderCanvasMedia } from "@/lib/canvas-media-render";
 import SelectField from "./styles/controls/SelectField";
 import StyleField from "./styles/controls/StyleField";
 import StyleSection from "./styles/StyleSection";
 import type { SidebarSearchResult } from "./types";
+import { useSmoothScroll } from "./use-smooth-scroll";
 
 export const EXPORT_SCALES = [".5x", "1x", "1.5x", "2x", "3x", "4x"].map(
   (scale) => ({
@@ -97,6 +98,8 @@ export default function ExportPanel({
   layerItems: SidebarSearchResult[];
   selectedLayerKey: string | null;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useSmoothScroll(scrollRef);
   const [exportScale, setExportScale] = useState("1x");
   const [exportOrganization, setExportOrganization] = useState("suffix");
   const [exportColorProfile, setExportColorProfile] = useState("srgb");
@@ -214,7 +217,10 @@ export default function ExportPanel({
   }
 
   return (
-    <div className="flex flex-1 flex-col overflow-y-auto px-2 py-1 text-[10px] font-semibold">
+    <div
+      ref={scrollRef}
+      className="flex flex-1 flex-col overflow-y-auto px-2 py-1 text-[10px] font-semibold"
+    >
       <StyleSection title="">
         <StyleField label="Select file">
           <div className="w-34">

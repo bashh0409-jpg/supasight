@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Lock } from "lucide-react";
+import { useRef, useState } from "react";
+import { useSmoothScroll } from "../use-smooth-scroll";
 import TypographySection from "./typography/TypographySection";
 import LayoutPanel from "../LayoutPanel";
 import PositionSection from "./position/PositionSection";
@@ -68,6 +68,8 @@ export default function StylesPanel({
   onPreviewTypography?: (update: CanvasTextTypographyUpdate | null) => void;
 }) {
   const [isScrolled, setIsScrolled] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useSmoothScroll(scrollRef);
 
   return (
     <div
@@ -75,6 +77,7 @@ export default function StylesPanel({
       className="relative flex min-h-0 flex-1 flex-col"
     >
       <div
+        ref={scrollRef}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[10px] font-semibold"
         onScroll={(event) => setIsScrolled(event.currentTarget.scrollTop > 0)}
       >

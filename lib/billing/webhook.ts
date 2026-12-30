@@ -28,6 +28,14 @@ function planRank(plan: BillingPlan) {
   return plan === "studio" ? 2 : plan === "pro" ? 1 : 0;
 }
 
+// Failing the webhook makes Polar retry it, so a missing product ID can be fixed
+// without the customer losing what they paid for.
+function unknownProductError(productId: string) {
+  const message = `Polar product ${productId} does not match any POLAR_PRODUCT_* setting.`;
+  console.error(message);
+  return new Error(message);
+}
+
 async function adminRpc(name: string, args: Record<string, unknown>) {
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc(name, args);
@@ -96,7 +104,8 @@ export async function applyCustomerState(state: unknown) {
     if (status && status !== "active" && status !== "trialing") continue;
     for (const productId of readProductIds(subscription)) {
       const nextPlan = getPlanForPolarProduct(productId);
-      if (nextPlan && planRank(nextPlan) >= planRank(plan)) {
+      if (!nextPlan) throw unknownProductError(productId);
+      if (planRank(nextPlan) >= planRank(plan)) {
         plan = nextPlan;
         subscriptionId = readString(subscription.id);
         periodStart =
@@ -129,7 +138,11 @@ export async function fulfillPaidOrder(order: unknown) {
 
   for (const productId of readProductIds(order)) {
     const credits = getTopupCreditsForPolarProduct(productId);
-    if (!credits) continue;
+    if (!credits) {
+      // Subscription orders are handled by applyCustomerState.
+      if (getPlanForPolarProduct(productId)) continue;
+      throw unknownProductError(productId);
+    }
     await adminRpc("grant_billing_topup", {
       target_user_id: userId,
       polar_order: orderId,

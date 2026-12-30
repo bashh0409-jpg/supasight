@@ -8,7 +8,6 @@ type CloseButtonProps = {
   buttonRef?: RefObject<HTMLButtonElement | null>;
   ariaLabel?: string;
   fixed?: boolean;
-  inline?: boolean;
 };
 
 export default function CloseButton({
@@ -16,13 +15,10 @@ export default function CloseButton({
   buttonRef,
   ariaLabel = "Close dialog",
   fixed = false,
-  inline = false,
 }: CloseButtonProps) {
-  const positionClass = inline
-    ? "relative"
-    : fixed
-      ? "fixed bottom-8 right-8"
-      : "absolute bottom-8 right-8";
+  const positionClass = fixed
+    ? "fixed bottom-8 right-8"
+    : "absolute bottom-8 right-8";
 
   return (
     <button

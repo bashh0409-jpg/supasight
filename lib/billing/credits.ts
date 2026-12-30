@@ -5,11 +5,36 @@ export type TokenUsage = {
   outputTokens: number | null;
 };
 
-const MODEL_PRICES: Record<AiModelId, { input: number; output: number }> = {
+type TokenPrice = { input: number; output: number };
+
+// Dollars per million tokens. Some providers charge a higher rate for the whole
+// request once its input passes a limit.
+const MODEL_PRICES: Record<
+  AiModelId,
+  TokenPrice & { long?: TokenPrice & { above: number } }
+> = {
   "qwen:qwen4-35b-a3b": { input: 0.06, output: 0.36 },
+  "qwen:qwen4-max": { input: 1.425, output: 4.275 },
   "openai:gpt-6-luna": { input: 0.1, output: 0.5 },
+  "openai:gpt-6.2-sol": {
+    input: 2,
+    output: 10,
+    long: { above: 272_000, input: 4, output: 15 },
+  },
+  "anthropic:claude-haiku-5-5": {
+    input: 0.1,
+    output: 0.5,
+    long: { above: 100_000, input: 0.5, output: 2.5 },
+  },
   "anthropic:claude-sonnet-5-6": { input: 2, output: 10 },
+  "anthropic:claude-opus-5-6": { input: 4, output: 20 },
+  "google:gemini-4-hydrogen": { input: 1.5, output: 7.5 },
   "google:gemini-4-neon": { input: 3, output: 15 },
+  "xai:grok-4.7": {
+    input: 2,
+    output: 6,
+    long: { above: 200_000, input: 4, output: 12 },
+  },
 };
 
 export const TRANSCRIBE_CREDITS = 1;
@@ -25,7 +50,8 @@ export function creditsFromUsage(
   inputTokens: number,
   outputTokens: number,
 ) {
-  const price = MODEL_PRICES[modelId];
+  const { long, ...standard } = MODEL_PRICES[modelId];
+  const price = long && inputTokens > long.above ? long : standard;
   const dollars =
     (Math.max(0, inputTokens) / 1_000_000) * price.input +
     (Math.max(0, outputTokens) / 1_000_000) * price.output;
@@ -76,6 +102,18 @@ export function settleAgentCredits(
   };
 }
 
+// Providers report final usage only when a run completes, so a stopped run is
+// charged for its input and the text already sent, at about 4 characters a token.
+export function estimateStoppedUsage(
+  attachmentCount: number,
+  sentCharacters: number,
+): TokenUsage {
+  return {
+    inputTokens: estimateAgentTokens(attachmentCount).inputTokens,
+    outputTokens: Math.ceil(sentCharacters / 4),
+  };
+}
+
 export function readTokenUsage(value: unknown): TokenUsage | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
@@ -95,14 +133,22 @@ export function readTokenUsage(value: unknown): TokenUsage | null {
 
   const source = nested ?? record;
   const inputTokens = readTokenCount(
-    source.input_tokens ?? source.prompt_tokens ?? source.inputTokens,
+    source.input_tokens ??
+      source.prompt_tokens ??
+      source.inputTokens ??
+      source.total_input_tokens,
   );
-  const outputTokens = readTokenCount(
-    source.output_tokens ??
-      source.completion_tokens ??
-      source.outputTokens ??
-      source.candidates_tokens,
-  );
+  // Google reports thinking apart from the answer and bills both as output.
+  const googleOutputTokens = readTokenCount(source.total_output_tokens);
+  const outputTokens =
+    googleOutputTokens === null
+      ? readTokenCount(
+          source.output_tokens ??
+            source.completion_tokens ??
+            source.outputTokens ??
+            source.candidates_tokens,
+        )
+      : googleOutputTokens + (readTokenCount(source.total_thought_tokens) ?? 0);
   if (inputTokens === null && outputTokens === null) return null;
   return { inputTokens, outputTokens };
 }

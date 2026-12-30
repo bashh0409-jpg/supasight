@@ -16,11 +16,20 @@ export type Attachment = {
   pending?: boolean;
 };
 
+export type MessageAttachment = {
+  name: string;
+  previewUrl: string | null;
+};
+
 export type ConversationMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** When a user message was sent. Messages saved before this existed have none. */
+  createdAt?: string;
   request?: AgentRequest;
+  /** Shown while a message is being prepared, before it has a request. */
+  attachments?: MessageAttachment[];
   checkpointId?: string;
   questions?: AgentQuestion[];
 };

@@ -149,7 +149,7 @@ export default function ProfileModal({
                 <HiOutlineLogout
                   aria-hidden="true"
                   size={18}
-                  className="lg:hidden"
+                  className="mr-1"
                 />
                 <span className="hidden whitespace-nowrap text-sm font-semibold lg:inline">
                   {signOutPending ? "Signing Out…" : "Sign Out"}

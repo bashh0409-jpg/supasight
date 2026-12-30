@@ -171,7 +171,7 @@ export default function OpenedProject({
         {error && !isEditing && (
         <p
           role="alert"
-          className="absolute left-1/2 top-full w-max max-w-72 -translate-x-1/2 rounded bg-red-700 px-2 py-1 text-center text-xs font-semibold text-white shadow-lg"
+          className="absolute left-1/2 top-full w-max max-w-72 -translate-x-1/2 font-semibold rounded bg-red-700 px-2 py-1 text-center text-xs text-white shadow-lg"
         >
           {error}
         </p>
@@ -216,7 +216,7 @@ export default function OpenedProject({
             {error && (
               <p
                 role="alert"
-                className="px-2 pt-2 text-[10px] leading-4 text-red-600"
+                className="px-2 pt-2 font-semibold text-[10px] leading-4 text-red-600"
               >
                 {error}
               </p>

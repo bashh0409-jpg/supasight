@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { AiModel } from "./models";
+import { isRaisedEffort, type AiModel } from "./models";
 import type {
   AgentAttachment,
   AgentCanvasContext,
@@ -180,8 +180,9 @@ export function getMaxOutputTokens(request: AgentRequest, model: AiModel) {
   const tokensPerItem = supportsLargeCanvasOutput ? 192 : 64;
   const maximum = supportsLargeCanvasOutput ? 48_000 : 16_000;
   const createFloor = request.context.canCreate ? (supportsLargeCanvasOutput ? 32_000 : 16_000) : 1_500;
-  return Math.min(
+  const answerTokens = Math.min(
     maximum,
     Math.max(createFloor, 1_000 + request.context.items.length * tokensPerItem),
   );
+  return answerTokens + (isRaisedEffort(model, request.effort) ? 16_000 : 0);
 }

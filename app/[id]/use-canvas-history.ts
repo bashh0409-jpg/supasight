@@ -6,6 +6,10 @@ import { hasCanvasAutoLayoutItemChanged } from "@/lib/canvas-auto-layout";
 
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
+import {
+  getAvailableHistoryEntry,
+  pushHistoryEntry,
+} from "@/lib/canvas-history";
 import { hasCanvasLayerTransformChanged } from "@/lib/canvas-layout";
 import { createClient as createBrowserSupabaseClient } from "../../lib/supabase/client";
 import {
@@ -145,10 +149,11 @@ export function useCanvasHistory({
   function recordCanvasHistory(before: CanvasSnapshot, after: CanvasSnapshot) {
     if (applyingCanvasHistoryRef.current) return;
 
-    undoHistoryRef.current.push({ before, after });
-    if (undoHistoryRef.current.length > MAX_CANVAS_HISTORY) {
-      undoHistoryRef.current.shift();
-    }
+    pushHistoryEntry(
+      undoHistoryRef.current,
+      { before, after },
+      MAX_CANVAS_HISTORY,
+    );
     redoHistoryRef.current = [];
     updateCanvasHistoryAvailability();
   }
@@ -407,23 +412,12 @@ export function useCanvasHistory({
       return;
     }
     const preview = agentCanvasPreviewRef.current;
-    if (
-      preview &&
-      direction === "undo" &&
-      undoHistoryRef.current.length <= preview.undoHistoryLength
-    ) {
-      return;
-    }
-    if (
-      preview &&
-      direction === "redo" &&
-      redoHistoryRef.current.length <= preview.redoHistory.length
-    ) {
-      return;
-    }
     const source =
       direction === "undo" ? undoHistoryRef.current : redoHistoryRef.current;
-    const entry = source[source.length - 1];
+    const entry = getAvailableHistoryEntry(
+      source,
+      direction === "undo" ? preview?.undoHistory : preview?.redoHistory,
+    );
     if (!entry) return;
 
     applyingCanvasHistoryRef.current = true;

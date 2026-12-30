@@ -63,7 +63,7 @@ export default function SuccessStatus({
     <div className="flex flex-col items-center gap-1 text-center">
       <p className="font-animo text-xl font-semibold uppercase"> {plan.name}</p>
       <p className="text-sm font-semibold capitalize text-black/55">
-        {status.remainingCredits} credits granted.
+        {status.remainingCredits} tokens granted.
       </p>
     </div>
   );

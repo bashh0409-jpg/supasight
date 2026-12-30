@@ -25,7 +25,7 @@ type SidebarFlyoutProps = {
   maxHeight?: number;
   onClose: () => void;
   width?: number;
-  placement?: "side" | "above";
+  placement?: "side" | "side-end" | "above";
 };
 
 export default function SidebarFlyout({
@@ -72,7 +72,12 @@ export default function SidebarFlyout({
         Math.min(sidebarRight + margin, window.innerWidth - width - margin),
       );
 
-      setPosition({ left, width, height });
+      const top =
+        placement === "side-end"
+          ? Math.max(margin, anchor.getBoundingClientRect().bottom - height)
+          : undefined;
+
+      setPosition({ left, top, width, height });
     };
 
     updatePosition();

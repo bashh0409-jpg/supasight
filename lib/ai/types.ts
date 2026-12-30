@@ -1,3 +1,4 @@
+import type { AiEffort } from "./models";
 export type AgentTypography = {
   fontFamily?: string;
   fontWeight?: number;
@@ -143,6 +144,8 @@ export type AgentConversationTurn = {
 
 export type AgentRequest = {
   modelId: string;
+  /** Omitted for Auto, which uses each model's default. */
+  effort?: AiEffort;
   projectId: string | null;
   prompt: string;
   history: AgentConversationTurn[];

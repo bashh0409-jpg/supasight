@@ -33,10 +33,6 @@ export function isPolarCheckoutConfigured() {
   return Boolean(getPolarAccessToken());
 }
 
-export function isPolarWebhookConfigured() {
-  return Boolean(getPolarAccessToken() && getPolarWebhookSecret());
-}
-
 export function getPolarProductId(product: BillingProductKey) {
   return process.env[PRODUCT_ENV[product]]?.trim() || "";
 }

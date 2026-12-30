@@ -25,6 +25,7 @@ import {
 import SidebarFlyout from "./SidebarFlyout";
 import type { LayerDrop, SidebarSearchResult } from "./types";
 import { useLayerDrag } from "./use-layer-drag";
+import { useSmoothScroll } from "./use-smooth-scroll";
 import { VscBrowser } from "react-icons/vsc";
 
 type LayerFilter = "all" | "Image" | "Link" | "Video" | "Frame" | "Text";
@@ -140,6 +141,7 @@ export default function LayersSearch({
     collapsed,
     onMove: onMoveLayers,
   });
+  useSmoothScroll(scrollRef);
   const indicator = drag?.indicator ?? null;
   const draggedLayer = drag ? layerItems.find((layer) => layer.key === drag.keys[0]) : null;
 
@@ -256,7 +258,7 @@ export default function LayersSearch({
             </div>
           ) : (
             <>
-              {children.length > 0 ? (
+              {children.length > 0 && (
                 <button
                   type="button"
                   data-layer-action
@@ -264,30 +266,26 @@ export default function LayersSearch({
                   title={isCollapsed ? "Expand" : "Collapse"}
                   aria-expanded={!isCollapsed}
                   onClick={() => toggleCollapsed(layer.key)}
-                  className={`group/toggle flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/70 hover:text-white ${isHidden || parentHidden ? "opacity-40" : ""}`}
+                  className={`-mr-1 flex h-7 w-5 shrink-0 items-center justify-center rounded-md text-white/50 hover:text-white ${isHidden || parentHidden ? "opacity-40" : ""}`}
                 >
-                  <span className={isCollapsed ? "hidden" : "flex group-hover/toggle:hidden group-focus-visible/toggle:hidden"}>
-                    <LayerIcon category={layer.category} />
-                  </span>
                   <ChevronDown
                     aria-hidden="true"
-                    size={13}
-                    className={isCollapsed ? "-rotate-90" : "hidden group-hover/toggle:block group-focus-visible/toggle:block"}
+                    size={14}
+                    className={`transition-transform ${isCollapsed ? "-rotate-90" : ""}`}
                   />
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={`Focus ${layer.category}: ${layer.title}`}
-                  aria-pressed={isSelected(layer.key)}
-                  onClick={(event) =>
-                    onSelectSearchResult(layer.key, event.shiftKey)
-                  }
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 ${isHidden || parentHidden ? "opacity-40" : ""}`}
-                >
-                  <LayerIcon category={layer.category} />
-                </button>
               )}
+              <button
+                type="button"
+                aria-label={`Focus ${layer.category}: ${layer.title}`}
+                aria-pressed={isSelected(layer.key)}
+                onClick={(event) =>
+                  onSelectSearchResult(layer.key, event.shiftKey)
+                }
+                className={`flex h-7 shrink-0 items-center justify-center rounded-md text-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 ${children.length > 0 ? "w-5" : "w-7"} ${isHidden || parentHidden ? "opacity-40" : ""}`}
+              >
+                <LayerIcon category={layer.category} />
+              </button>
               {canRename ? (
                 <button
                   type="button"

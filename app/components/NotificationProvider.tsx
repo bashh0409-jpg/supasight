@@ -4,11 +4,17 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import {
+  playNotificationSound,
+  unlockNotificationSound,
+  type NotificationKind,
+} from "@/lib/notification-sound";
 
 type Notification = {
   id: number;
@@ -18,7 +24,7 @@ type Notification = {
 
 type NotificationContextValue = {
   notifications: Notification[];
-  notify: (title: string, message: string) => void;
+  notify: (title: string, message: string, kind?: NotificationKind) => void;
   dismiss: (id: number) => void;
 };
 
@@ -38,6 +44,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const nextId = useRef(0);
 
+  useEffect(() => {
+    const unlock = () => void unlockNotificationSound();
+    window.addEventListener("pointerup", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerup", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
   const dismiss = useCallback((id: number) => {
     setNotifications((current) =>
       current.filter((notification) => notification.id !== id),
@@ -45,7 +61,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const notify = useCallback(
-    (title: string, message: string) => {
+    (title: string, message: string, kind: NotificationKind = "info") => {
       const trimmedTitle = title.trim();
       const trimmedMessage = message.trim();
       if (!trimmedTitle || !trimmedMessage) return;
@@ -55,6 +71,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         { id, title: trimmedTitle, message: trimmedMessage },
         ...current,
       ]);
+      playNotificationSound(kind);
     },
     [],
   );

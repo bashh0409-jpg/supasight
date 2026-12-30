@@ -29,8 +29,17 @@ const PLANS: {
         ],
       },
       { text: "3 projects and 2 GB storage" },
-      { text: "Qwen model with 40 AI credits each month" },
-      { text: "Image cropping" },
+      { text: "Qwen model with 40 tokens each month" },
+      { text: "AI agent that suggests edits you approve" },
+      {
+        text: "Editing and sharing",
+        sub: [
+          "Image cropping and colour grading",
+          "Video trim",
+          "Imports from Pinterest, Instagram and Behance",
+          "Project sharing",
+        ],
+      },
     ],
   },
   {
@@ -41,16 +50,8 @@ const PLANS: {
     features: [
       { text: "50 projects and 50 GB storage" },
       { text: "All AI models" },
-      { text: "800 AI credits each month" },
-      {
-        text: "Editing and sharing",
-        sub: [
-          "Colour grading",
-          "Video trim, speed and volume",
-          "Imports from Pinterest, Instagram and Behance",
-          "Project sharing and credit top-ups",
-        ],
-      },
+      { text: "800 tokens each month" },
+      { text: "Token top-ups" },
     ],
   },
   {
@@ -60,8 +61,7 @@ const PLANS: {
     features: [
       { text: "Unlimited projects" },
       { text: "200 GB storage" },
-      { text: "2,500 AI credits each month" },
-      { text: "AI agent that suggests edits you approve" },
+      { text: "2,500 tokens each month" },
     ],
   },
 ];

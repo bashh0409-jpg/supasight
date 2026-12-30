@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test lib/google-fonts.test.mjs lib/connection-status.test.mjs lib/billing/credits.test.mjs app/canvas/masonry.test.mjs app/canvas/canvas-text.test.mjs app/canvas/canvas-layout.test.mjs app/canvas/canvas-auto-layout.test.mjs app/canvas/canvas-appearance.test.mjs app/canvas/canvas-drawing.test.mjs app/components/sidebar/styles/controls/color.test.mjs lib/ai/validation.test.mjs lib/ai/sse.test.mjs lib/ai/agent-request.test.mjs lib/ai/voice.test.mjs lib/ai/auto-model.test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-transform-types --test lib/media/ssrf.test.mjs lib/media/safe-fetch.test.mjs",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test lib/google-fonts.test.mjs lib/connection-status.test.mjs lib/billing/credits.test.mjs app/canvas/masonry.test.mjs app/canvas/canvas-text.test.mjs app/canvas/canvas-layout.test.mjs app/canvas/canvas-auto-layout.test.mjs app/canvas/canvas-appearance.test.mjs app/canvas/canvas-drawing.test.mjs app/canvas/canvas-history.test.mjs app/canvas/canvas-media-edits.test.mjs app/components/sidebar/agent-activity.test.mjs app/components/sidebar/styles/controls/color.test.mjs lib/ai/validation.test.mjs lib/ai/sse.test.mjs lib/ai/agent-request.test.mjs lib/ai/voice.test.mjs lib/ai/auto-model.test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-transform-types --test lib/media/ssrf.test.mjs lib/media/safe-fetch.test.mjs",
     "lint": "eslint"
   },
   "dependencies": {
@@ -15,12 +15,10 @@
     "@fal-ai/client": "^1.11.0",
     "@gsap/react": "^2.1.2",
     "@polar-sh/nextjs": "^1.2.1",
-    "@polar-sh/sdk": "^1.9.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "@vercel/speed-insights": "^2.1.1",
     "gsap": "^3.15.1",
-    "lenis": "^1.3.30",
     "locomotive-scroll": "^5.1.2",
     "lucide-react": "^1.90.0",
     "next": "16.5.1",

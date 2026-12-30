@@ -7,12 +7,18 @@ import ProjectCard, { type WorkProject } from "../components/ProjectCard";
 import ProfileAvatar from "../components/profile-avatar";
 import CreateProjectButton from "./CreateProjectButton";
 import CreateNoteButton from "./CreateNoteButton";
+import CreditsButton from "./CreditsButton";
 import NotesContent from "./NotesContent";
 import ProjectsSkeleton from "./ProjectsSkeleton";
 import ProjectNavigation from "./ProjectNavigation";
 import NotificationPanel from "./NotificationPanel";
 import { createPageMetadata } from "../metadata";
 import ProfileButton from "./ProfileButton";
+import {
+ 
+  HiOutlineLogout,
+  
+} from "react-icons/hi";
 import ProjectSortMenu, { type ProjectSort } from "./ProjectSortMenu";
 
 type Project = WorkProject;
@@ -292,61 +298,23 @@ function ProjectsPageContent({
         <div className="mt-auto flex h-10  items-center justify-between">
           <ProfileButton />
           <div className="flex gap-1 rounded-full items-center">
+            <CreditsButton />
             <form action={signOut}>
               <button
                 type="submit"
                 aria-label="Sign out"
                 title="Sign out"
-                className="flex bg-black/10 p-1 h-7 w-7 flex items-center justify-center rounded-md  transition hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
+                className="flex hover:bg-black/10 p-1 h-7 w-7 flex items-center justify-center rounded-md  transition hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
               >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  x="0px"
-                  y="0px"
-                  width="16px"
-                  height="16px"
-                  viewBox="0 0 18 18"
-                >
-                  <path
-                    d="M11.75,5.75V3.25c0-.552-.448-1-1-1H4.25c-.552,0-1,.448-1,1V14.75c0,.552,.448,1,1,1h6.5c.552,0,1-.448,1-1v-2.5"
-                    fill="none"
-                    stroke="#666"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                  ></path>
-                  <polyline
-                    points="14.5 6.25 17.25 9 14.5 11.75"
-                    fill="none"
-                    stroke="#666"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                    data-color="color-2"
-                  ></polyline>
-                  <line
-                    x1="17.25"
-                    y1="9"
-                    x2="11.25"
-                    y2="9"
-                    fill="none"
-                    stroke="#666"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                    data-color="color-2"
-                  ></line>
-                  <path
-                    d="M3.457,2.648l3.321,2.059c.294,.182,.473,.504,.473,.85v6.887c0,.346-.179,.667-.473,.85l-3.322,2.06"
-                    fill="none"
-                    stroke="#666"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                  ></path>
-                </svg>
+               <HiOutlineLogout
+                  aria-hidden="true"
+                  size={18}
+                  className=""
+                />
               </button>{" "}
             </form>
+
+         
           </div>
         </div>
       </aside>

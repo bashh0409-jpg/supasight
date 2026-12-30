@@ -8,6 +8,8 @@ export type ClientBillingStatus = {
   remainingCredits: number;
   monthlyAllowance: number;
   extraCredits: number;
+  storageBytes: number;
+  storageLimitBytes: number;
   allModels: boolean;
   periodEndsAt: string;
   canBuyTopups: boolean;

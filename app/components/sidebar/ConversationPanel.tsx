@@ -18,10 +18,26 @@ import type { ConversationMessage } from "./types";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import type { AgentStep, RunStatus } from "./agent-types";
 import AgentQuestionForm from "./AgentQuestionForm";
-import { formatAgentQuestions } from "./agent-response";
+import EmptyConversation from "./EmptyConversation";
+import MessageAttachments from "./MessageAttachments";
+import { formatAgentQuestions, getUserAttachments } from "./agent-response";
+import type { AgentAttachment } from "@/lib/ai/types";
+import { formatDate } from "@/lib/format-date";
+import { useSmoothScroll } from "./use-smooth-scroll";
+
+function getDayLabel(createdAt: string) {
+  const day = new Date(createdAt).toDateString();
+  const today = new Date();
+  if (day === today.toDateString()) return "Today";
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (day === yesterday.toDateString()) return "Yesterday";
+  return formatDate(createdAt, { fallback: "" });
+}
 
 type ConversationPanelProps = {
   messages: ConversationMessage[];
+  conversationReady: boolean;
   runId: string | null;
   status: RunStatus;
   steps: AgentStep[];
@@ -34,11 +50,14 @@ type ConversationPanelProps = {
   canRestoreCheckpoints: boolean;
   editingMessageId: string | null;
   editingDraft: string;
+  editingAttachments: AgentAttachment[];
+  onRemoveEditingAttachment: (attachment: AgentAttachment) => void;
   onEditMessage: (messageId: string) => void;
   onEditDraftChange: (value: string) => void;
   onCancelEditMessage: () => void;
   onResendEditedMessage: (messageId: string, content: string) => void;
   onRetryMessage: (messageId: string) => void;
+  onRetryFailedRun: () => void;
   onRestoreCheckpoint: (checkpointId: string) => Promise<void>;
   canAnswerQuestions: boolean;
   onAnswerQuestions: (messageId: string, reply: string) => void;
@@ -47,6 +66,7 @@ type ConversationPanelProps = {
 
 export default function ConversationPanel({
   messages,
+  conversationReady,
   runId,
   status,
   steps,
@@ -59,11 +79,14 @@ export default function ConversationPanel({
   canRestoreCheckpoints,
   editingMessageId,
   editingDraft,
+  editingAttachments,
+  onRemoveEditingAttachment,
   onEditMessage,
   onEditDraftChange,
   onCancelEditMessage,
   onResendEditedMessage,
   onRetryMessage,
+  onRetryFailedRun,
   onRestoreCheckpoint,
   canAnswerQuestions,
   onAnswerQuestions,
@@ -88,6 +111,7 @@ export default function ConversationPanel({
   const editingTextAreaRef = useRef<HTMLTextAreaElement>(null);
   const editingTextMeasureRef = useRef<HTMLSpanElement>(null);
   const isGenerating = status === "running";
+  useSmoothScroll(conversationRef);
 
   const resizeEditingTextArea = useCallback(() => {
     const textarea = editingTextAreaRef.current;
@@ -179,7 +203,17 @@ export default function ConversationPanel({
 
   const retryableMessageIds = new Set<string>();
   let latestUserMessageCanRetry = false;
+  // The first message sent on each day, with the date to show above it.
+  const dayLabels = new Map<string, string>();
+  let currentDay: string | null = null;
   for (const message of messages) {
+    if (message.createdAt) {
+      const day = new Date(message.createdAt).toDateString();
+      if (day !== currentDay) {
+        dayLabels.set(message.id, getDayLabel(message.createdAt));
+        currentDay = day;
+      }
+    }
     if (message.role === "user") {
       latestUserMessageCanRetry = Boolean(message.request);
       if (latestUserMessageCanRetry) retryableMessageIds.add(message.id);
@@ -221,6 +255,9 @@ export default function ConversationPanel({
           ref={conversationContentRef}
           className="flex min-h-full flex-col gap-3"
         >
+          {conversationReady && messages.length === 0 && status === "idle" && (
+            <EmptyConversation />
+          )}
           {messages.map((message, index) => {
             const feedback =
               copyFeedback?.messageId === message.id
@@ -230,7 +267,7 @@ export default function ConversationPanel({
             const canResend =
               canResendEditedMessage &&
               (editingDraft.trim().length > 0 ||
-                Boolean(message.request?.attachments.length));
+                getUserAttachments(editingAttachments).length > 0);
             return (
               <div
                 key={message.id}
@@ -238,6 +275,26 @@ export default function ConversationPanel({
                   message.role === "user" ? "items-end" : "items-start"
                 }`}
               >
+                {dayLabels.has(message.id) && (
+                  <time
+                    dateTime={message.createdAt}
+                    className="w-full pb-3 text-center text-[10px] font-semibold text-white/40"
+                  >
+                    {dayLabels.get(message.id)}
+                  </time>
+                )}
+                {message.role === "user" && (
+                  <MessageAttachments
+                    attachments={
+                      isEditing
+                        ? editingAttachments
+                        : message.request?.attachments
+                    }
+                    pendingAttachments={message.attachments}
+                    onRemove={isEditing ? onRemoveEditingAttachment : undefined}
+                    removeDisabled={!canResendEditedMessage}
+                  />
+                )}
                 <div
                   className={`rounded-xl ${
                     message.role === "user"
@@ -278,11 +335,6 @@ export default function ConversationPanel({
                           }
                         }}
                       />
-                      {Boolean(message.request?.attachments.length) && (
-                        <p className="mt-1 text-[9px] text-white/50">
-                          Original attachments will be included.
-                        </p>
-                      )}
                     </div>
                   ) : message.role === "assistant" ? (
                     <div className="min-w-0 break-words text-xs leading-4 [overflow-wrap:anywhere]">
@@ -488,6 +540,8 @@ export default function ConversationPanel({
               steps={steps}
               error={error}
               onStop={onStop}
+              onRetry={onRetryFailedRun}
+              canRetry={canRetryMessages}
             />
           )}
           {footer ? <div className="mt-auto">{footer}</div> : null}

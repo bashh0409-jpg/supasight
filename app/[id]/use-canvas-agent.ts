@@ -714,7 +714,7 @@ export function useCanvasAgent({
       after,
       projectId,
       transientImageIds: uploadedGeneratedImages.map(({ image }) => image.id),
-      undoHistoryLength: undoHistoryRef.current.length,
+      undoHistory: [...undoHistoryRef.current],
       redoHistory: [...redoHistoryRef.current],
     };
     applyCanvasSnapshotToMemory(after);
@@ -792,7 +792,7 @@ export function useCanvasAgent({
   }
 
   function restorePreviewHistory(preview: CanvasAgentPreview) {
-    undoHistoryRef.current.splice(preview.undoHistoryLength);
+    undoHistoryRef.current = [...preview.undoHistory];
     redoHistoryRef.current = [...preview.redoHistory];
     updateCanvasHistoryAvailability();
   }
@@ -824,9 +824,22 @@ export function useCanvasAgent({
     }
   }
 
+  // Returns false if the user chose to keep the preview open.
   async function discardCanvasAgentChanges() {
     const preview = agentCanvasPreviewRef.current;
     if (!preview) throw new Error("There are no canvas changes to undo.");
+
+    const hasUserEdits = undoHistoryRef.current.some(
+      (entry) => !preview.undoHistory.includes(entry),
+    );
+    if (
+      hasUserEdits &&
+      !window.confirm(
+        "Undo the AI changes? Edits you made since then, including images you added, will also be discarded.",
+      )
+    ) {
+      return false;
+    }
 
     const latest = getCanvasSnapshot();
     applyingCanvasHistoryRef.current = true;
@@ -859,6 +872,7 @@ export function useCanvasAgent({
     applyingCanvasHistoryRef.current = false;
     setIsApplyingCanvasHistory(false);
     setCanvasError(null);
+    return true;
   }
 
   async function restoreCanvasAgentCheckpoint(checkpointId: string) {

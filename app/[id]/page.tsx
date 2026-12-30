@@ -890,6 +890,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     setCanvasPan,
     updateCanvasZoom,
     setCanvasView,
+    zoomCanvasAtPoint,
+    stopCanvasZoom,
     changeCanvasZoom,
     centerCanvasContent,
     fitCanvasContent,
@@ -1415,19 +1417,6 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
   const toggleAutoLayoutRef = useRef<() => void>(() => undefined);
   const relayoutCanvasRef = useRef<() => void>(() => undefined);
-  useEffect(() => {
-    toggleAutoLayoutRef.current = () => applySelectedCanvasAutoLayout({ type: "toggle" });
-    relayoutCanvasRef.current = () => {
-      const shapes = canvasStateRef.current.shapes;
-      if (!shapes.some((shape) => shape.kind === "Text" && (shape.sizingX || shape.sizingY))) {
-        return;
-      }
-      const next = applyCanvasAutoLayout(shapes, canvasImagesRef.current);
-      if (next.shapes !== shapes && !canvasDragRef.current) {
-        updateCanvasShapes((current) => current);
-      }
-    };
-  });
   useEffect(() => {
     const relayout = () => relayoutCanvasRef.current();
     document.fonts?.addEventListener("loadingdone", relayout);
@@ -2067,7 +2056,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
 
     const updateFields = Object.keys(update).sort().join(",");
     const fields = `${updateFields}@${range ? `${range.start}-${range.end}` : "all"}`;
-    const now = Date.now();
+    const now = performance.now();
     const previous = canvasTypographyEditRef.current;
     const lastEntry = undoHistoryRef.current.at(-1);
     if (
@@ -2534,7 +2523,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     const fields = action.type === "update" ? Object.keys(action.update).join(",") : "";
     const coalesces = /^(gap|padding)/.test(fields);
     const previous = autoLayoutEditRef.current;
-    const now = Date.now();
+    const now = performance.now();
     if (
       coalesces &&
       previous &&
@@ -2552,6 +2541,20 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
     autoLayoutEditRef.current =
       coalesces && entry ? { key, fields, entry, updatedAt: now } : null;
   }
+
+  useEffect(() => {
+    toggleAutoLayoutRef.current = () => applySelectedCanvasAutoLayout({ type: "toggle" });
+    relayoutCanvasRef.current = () => {
+      const shapes = canvasStateRef.current.shapes;
+      if (!shapes.some((shape) => shape.kind === "Text" && (shape.sizingX || shape.sizingY))) {
+        return;
+      }
+      const next = applyCanvasAutoLayout(shapes, canvasImagesRef.current);
+      if (next.shapes !== shapes && !canvasDragRef.current) {
+        updateCanvasShapes((current) => current);
+      }
+    };
+  });
 
   function recordCanvasAppearanceChange(before: CanvasSnapshot, key: string, fields: string) {
     const previous = appearanceEditRef.current;
@@ -2932,8 +2935,8 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
           ? drag.imageY
           : drag.groupY;
     return snapCanvasPosition(
-      startX + (clientX - drag.startX) / canvasZoom,
-      startY + (clientY - drag.startY) / canvasZoom,
+      startX + (clientX - drag.startX) / canvasZoomRef.current,
+      startY + (clientY - drag.startY) / canvasZoomRef.current,
     );
   }
 
@@ -7411,6 +7414,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       height,
     }));
     const handlePointerDown = (event: PointerEvent) => {
+      stopCanvasZoom();
       if (!(event.target instanceof Node)) return;
       if (
         canvasContextMenuRef.current &&
@@ -7437,10 +7441,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       }
       if (!zoomPanelRef.current?.contains(event.target)) setZoomMenuOpen(false);
     };
-    const adjustCanvasZoom = (factor: number) => {
+    const adjustCanvasZoom = (factor: number, clientX: number, clientY: number) => {
       if (!Number.isFinite(factor) || factor <= 0) return;
 
-      updateCanvasZoom(canvasZoomRef.current * factor);
+      zoomCanvasAtPoint(clientX, clientY, factor);
     };
     const handleWheel = (event: WheelEvent) => {
       if (showCanvasTabWarning) {
@@ -7449,7 +7453,9 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       }
       if (event.ctrlKey) {
         event.preventDefault();
-        adjustCanvasZoom(Math.exp(-event.deltaY * 0.002));
+        // Cap each step so a mouse wheel notch doesn't jump as far as a full pinch.
+        const step = Math.max(-0.2, Math.min(0.2, -event.deltaY * 0.01));
+        adjustCanvasZoom(Math.exp(step), event.clientX, event.clientY);
         return;
       }
 
@@ -7487,7 +7493,10 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
       if (showCanvasTabWarning) return;
       if (!("scale" in event) || typeof event.scale !== "number") return;
 
-      adjustCanvasZoom(event.scale / previousGestureScale);
+      if (!("clientX" in event) || typeof event.clientX !== "number") return;
+      if (!("clientY" in event) || typeof event.clientY !== "number") return;
+
+      adjustCanvasZoom(event.scale / previousGestureScale, event.clientX, event.clientY);
       previousGestureScale = event.scale;
     };
     const handleGestureEnd = () => {
@@ -7519,7 +7528,7 @@ function CanvasPage({ projectId }: { projectId: string | null }) {
         style.height = previous[index].height;
       });
     };
-  }, [canvasPanRef, canvasZoomRef, setCanvasPan, showCanvasTabWarning, updateCanvasZoom]);
+  }, [canvasPanRef, setCanvasPan, showCanvasTabWarning, stopCanvasZoom, zoomCanvasAtPoint]);
 
   useLoadCanvasState({
     projectId,

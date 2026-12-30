@@ -31,9 +31,9 @@ export default function ProfileButton() {
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         onClick={() => void openProfile()}
-        className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black/10 p-1 text-black/60 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
+        className="relative border-2 border-black/20 flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-black/10 text-black/60 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40"
       >
-        <UserAvatar className="font-animo" />
+        <UserAvatar className="font-animo" /> 
       </button>
 
       {user &&

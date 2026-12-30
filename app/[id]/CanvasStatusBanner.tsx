@@ -48,7 +48,7 @@ export default function CanvasStatusBanner({
       }`}
     >
       {canvasError ? (
-        <p role="alert" className="break-words">
+        <p role="alert" className="break-words font-semibold">
           {canvasError}
         </p>
       ) : isUploadingImages ||

@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
       const status = await getBillingStatus();
       if (!status.canBuyTopups) {
         return NextResponse.json(
-          { error: "Credit top-ups are available on Pro and Studio." },
+          { error: "Token top-ups are available on Pro and Studio." },
           { status: 402 },
         );
       }
@@ -58,7 +58,9 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const checkoutUrl = request.nextUrl.clone();
+  // The Polar helper also reads discounts, seats, and metadata from the URL, so
+  // don't pass on parameters from the original request.
+  const checkoutUrl = new URL(request.nextUrl.pathname, request.nextUrl.origin);
   checkoutUrl.searchParams.set("products", productId);
   checkoutUrl.searchParams.set("external_customer_id", user.id);
   if (user.email) checkoutUrl.searchParams.set("customer_email", user.email);

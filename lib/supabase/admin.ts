@@ -11,7 +11,7 @@ export function createAdminClient() {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!serviceRoleKey) {
     throw new Error(
-      "Set SUPABASE_SERVICE_ROLE_KEY to apply Polar billing webhooks.",
+      "Set SUPABASE_SERVICE_ROLE_KEY to update billing from the server.",
     );
   }
 

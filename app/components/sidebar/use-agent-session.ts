@@ -1,12 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AUTO_MODEL_ID,
+  getAiEffort,
+  getAiModel,
   isAiModelSelectionId,
+  type AiEffort,
+  type AiModelId,
   type AiModelSelectionId,
 } from "@/lib/ai/models";
 import type {
+  AgentAttachment,
   AgentCanvasChange,
   AgentCanvasContext,
   AgentGeneratedImage,
@@ -15,6 +20,7 @@ import type {
 import { MAX_AGENT_ATTACHMENTS } from "@/lib/ai/agent-request";
 import {
   getAgentHistory,
+  getUserAttachments,
   parseAgentResponse,
   requestsWholeCanvas,
   serializeAttachments,
@@ -69,11 +75,15 @@ export function useAgentSession({
     generatedImages: AgentGeneratedImage[],
   ) => Promise<void>;
   onKeepAgentChanges: () => Promise<string>;
-  onDiscardAgentChanges: () => Promise<void>;
+  onDiscardAgentChanges: () => Promise<boolean>;
 }) {
   const [prompt, setPrompt] = useState("");
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
+  const [editingAttachments, setEditingAttachments] = useState<AgentAttachment[]>([]);
+  const removeEditingAttachment = useCallback((attachment: AgentAttachment) => {
+    setEditingAttachments((current) => current.filter((item) => item !== attachment));
+  }, []);
   const [isPreparing, setIsPreparing] = useState(false);
   const [outgoing, setOutgoing] = useState<{
     message: ConversationMessage;
@@ -82,6 +92,11 @@ export function useAgentSession({
   const [selectedModelId, setSelectedModelId] = useState<AiModelSelectionId>(
     AUTO_MODEL_ID,
   );
+  const [efforts, setEfforts] = useState<Partial<Record<AiModelId, AiEffort>>>({});
+  const selectedModel = getAiModel(selectedModelId);
+  const selectedEffort = selectedModel
+    ? getAiEffort(selectedModel, efforts[selectedModel.id])
+    : null;
   const [pendingProposal, setPendingProposal] = useState<{
     changes: AgentCanvasChange[];
     generatedImages: AgentGeneratedImage[];
@@ -90,6 +105,7 @@ export function useAgentSession({
   } | null>(null);
   const [isApplyingAgentChanges, setIsApplyingAgentChanges] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
+  const [lastRunMessageId, setLastRunMessageId] = useState<string | null>(null);
 
   const preparationControllerRef = useRef<AbortController | null>(null);
   const submissionLockRef = useRef(false);
@@ -146,6 +162,17 @@ export function useAgentSession({
   const { placeholderText, resetPlaceholder } =
     usePromptPlaceholder(isPromptEmpty);
 
+  const setSelectedEffort = (effort: AiEffort) => {
+    if (!selectedModel) return;
+    setEfforts((current) => ({ ...current, [selectedModel.id]: effort }));
+  };
+
+  function restoreModel({ modelId, effort }: Pick<AgentRequest, "modelId" | "effort">) {
+    if (!isAiModelSelectionId(modelId)) return;
+    setSelectedModelId(modelId);
+    if (effort) setEfforts((current) => ({ ...current, [modelId]: effort }));
+  }
+
   const submitPrompt = async (contentOverride?: string) => {
     const answering = contentOverride !== undefined;
     if (!conversation.isReady) return;
@@ -186,9 +213,23 @@ export function useAgentSession({
       content:
         content ||
         `Please review the attached file${attachments.length === 1 ? "" : "s"}.`,
+      createdAt: new Date().toISOString(),
     };
+    // Clearing the prompt box revokes its previews, so the message needs its own.
+    const sentPreviewUrls: string[] = [];
+    const sentAttachments = [
+      ...(selectionAttachment ? [selectionAttachment] : []),
+      ...userAttachments,
+    ].map(({ file, previewUrl, source }) => {
+      if (!previewUrl || source === "selection") {
+        return { name: file.name, previewUrl };
+      }
+      const sentPreviewUrl = URL.createObjectURL(file);
+      sentPreviewUrls.push(sentPreviewUrl);
+      return { name: file.name, previewUrl: sentPreviewUrl };
+    });
     setOutgoing({
-      message: outgoingMessage,
+      message: { ...outgoingMessage, attachments: sentAttachments },
       steps: [
         {
           id: `${outgoingMessage.id}-prepare`,
@@ -207,7 +248,7 @@ export function useAgentSession({
     }
     setAgentError(null);
 
-    let succeeded = false;
+    let messageAdded = false;
     try {
       // Let the sent message paint before capturing the canvas.
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -259,6 +300,7 @@ export function useAgentSession({
 
       const request: AgentRequest = {
         modelId: selectedModelId,
+        ...(selectedEffort ? { effort: selectedEffort } : {}),
         projectId,
         prompt: content,
         history: getAgentHistory(messages),
@@ -268,8 +310,10 @@ export function useAgentSession({
       const userMessage: ConversationMessage = { ...outgoingMessage, request };
 
       setMessages((current) => [...current, userMessage]);
+      messageAdded = true;
+      setLastRunMessageId(userMessage.id);
       setOutgoing(null);
-      succeeded = await agentRun.start(request, async (data) => {
+      await agentRun.start(request, async (data) => {
         const result = parseAgentResponse(data, context);
         const assistantMessage: ConversationMessage = {
           id: crypto.randomUUID(),
@@ -303,8 +347,10 @@ export function useAgentSession({
       }
       submissionLockRef.current = false;
       setOutgoing(null);
+      sentPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
       setIsPreparing(false);
-      if (!succeeded && !answering) {
+      // Once the message is in the conversation, it can be retried or edited there.
+      if (!messageAdded && !answering) {
         setPrompt((current) => current || prompt);
         if (userAttachments.length > 0) {
           addAttachments(userAttachments.map(({ file }) => file));
@@ -338,10 +384,10 @@ export function useAgentSession({
     );
     if (!message) return;
 
-    const modelId = message.request?.modelId;
-    if (isAiModelSelectionId(modelId)) setSelectedModelId(modelId);
+    if (message.request) restoreModel(message.request);
     setEditingMessageId(message.id);
     setEditingDraft(message.request?.prompt ?? message.content);
+    setEditingAttachments(message.request?.attachments ?? []);
     setAgentError(null);
   }
 
@@ -372,6 +418,7 @@ export function useAgentSession({
     const originalMessage = messages[messageIndex];
     const originalRequest = originalMessage.request;
     const modelId = originalRequest?.modelId ?? selectedModelId;
+    const effort = originalRequest ? originalRequest.effort : selectedEffort;
     if (!isAiModelSelectionId(modelId)) {
       setAgentError("Choose a supported AI model.");
       return;
@@ -381,23 +428,26 @@ export function useAgentSession({
     const context = getAgentCanvasContext(originalRequest?.context.scope === "canvas");
     const request: AgentRequest = {
       modelId,
+      ...(effort ? { effort } : {}),
       projectId: originalRequest?.projectId ?? projectId,
       prompt: editedContent.trim(),
       history: getAgentHistory(previousMessages),
       context,
-      attachments: originalRequest?.attachments ?? [],
+      attachments: editingAttachments,
     };
     const userMessage: ConversationMessage = {
       id: originalMessage.id,
       role: "user",
       content:
         request.prompt ||
-        `Please review the attached file${request.attachments.length === 1 ? "" : "s"}.`,
+        `Please review the attached file${getUserAttachments(request.attachments).length === 1 ? "" : "s"}.`,
+      createdAt: new Date().toISOString(),
       request,
     };
 
     setEditingDraft(editedContent);
     setSelectedModelId(modelId);
+    setLastRunMessageId(originalMessage.id);
     setAgentError(null);
     submissionLockRef.current = true;
 
@@ -439,7 +489,7 @@ export function useAgentSession({
     }
   }
 
-  async function handleRetryMessage(messageId: string) {
+  async function handleRetryMessage(messageId: string, useSelectedModel = false) {
     if (
       !conversation.isReady ||
       agentRun.status === "running" ||
@@ -467,14 +517,16 @@ export function useAgentSession({
       setAgentError("This message can't be retried. Edit and resend its prompt.");
       return;
     }
-    const request = {
+    const request: AgentRequest = {
       ...savedRequest,
+      ...(useSelectedModel
+        ? { modelId: selectedModelId, effort: selectedEffort ?? undefined }
+        : {}),
       history: getAgentHistory(messages.slice(0, userIndex)),
     };
 
-    if (isAiModelSelectionId(request.modelId)) {
-      setSelectedModelId(request.modelId);
-    }
+    restoreModel(request);
+    setLastRunMessageId(messages[userIndex].id);
     setAgentError(null);
     submissionLockRef.current = true;
 
@@ -488,7 +540,8 @@ export function useAgentSession({
           ...(result.questions?.length ? { questions: result.questions } : {}),
         };
         setMessages([
-          ...messages.slice(0, userIndex + 1),
+          ...messages.slice(0, userIndex),
+          { ...messages[userIndex], request },
           assistantMessage,
         ]);
         if (result.changes.length > 0 || result.generatedImages?.length) {
@@ -515,6 +568,11 @@ export function useAgentSession({
     } finally {
       submissionLockRef.current = false;
     }
+  }
+
+  /** Retries the failed run with the model and effort chosen now. */
+  function handleRetryFailedRun() {
+    if (lastRunMessageId) void handleRetryMessage(lastRunMessageId, true);
   }
 
   async function keepPendingProposal() {
@@ -552,8 +610,7 @@ export function useAgentSession({
     setAgentError(null);
     setIsApplyingAgentChanges(true);
     try {
-      await onDiscardAgentChanges();
-      setPendingProposal(null);
+      if (await onDiscardAgentChanges()) setPendingProposal(null);
     } catch (error) {
       setAgentError(
         error instanceof Error
@@ -624,8 +681,12 @@ export function useAgentSession({
     editingMessageId,
     editingDraft,
     setEditingDraft,
+    editingAttachments,
+    removeEditingAttachment,
     selectedModelId,
     setSelectedModelId,
+    efforts,
+    setSelectedEffort,
     pendingProposal,
     isApplyingAgentChanges,
     agentError,
@@ -652,6 +713,7 @@ export function useAgentSession({
     cancelMessageEdit,
     handleResendEditedMessage,
     handleRetryMessage,
+    handleRetryFailedRun,
     keepPendingProposal,
     discardPendingProposal,
   };

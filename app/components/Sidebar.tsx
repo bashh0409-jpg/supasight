@@ -13,6 +13,8 @@ import type {
   AgentCanvasContext,
   AgentGeneratedImage,
 } from "@/lib/ai/types";
+import AgentActivityOverlay from "./sidebar/AgentActivityOverlay";
+import { getCanvasActivity } from "./sidebar/agent-activity";
 import ChangeReviewBar from "./sidebar/ChangeReviewBar";
 import ConversationPanel from "./sidebar/ConversationPanel";
 import LayersSearch from "./sidebar/LayersSearch";
@@ -62,7 +64,7 @@ type SidebarProps = {
     generatedImages: AgentGeneratedImage[],
   ) => Promise<void>;
   onKeepAgentChanges: () => Promise<string>;
-  onDiscardAgentChanges: () => Promise<void>;
+  onDiscardAgentChanges: () => Promise<boolean>;
   onRestoreAgentCheckpoint: (checkpointId: string) => Promise<void>;
   rulersVisible: boolean;
   searchQuery: string;
@@ -191,6 +193,14 @@ export default function Sidebar({
     void refreshBillingStatus();
   }, [refreshBillingStatus, session.isGenerating]);
 
+  const agentSteps = session.outgoing?.steps ?? agentRun.steps;
+  const canvasActivity = session.isGenerating
+    ? getCanvasActivity(agentSteps)
+    : null;
+  const stopAgent = session.outgoing
+    ? () => void session.handlePromptAction()
+    : agentRun.stop;
+
   const tabs: { id: SidebarTab; label: string }[] = [
     { id: "agent", label: "Agent" },
     { id: "styles", label: "Styles" },
@@ -199,6 +209,13 @@ export default function Sidebar({
   ];
 
   return (
+    <>
+    <AgentActivityOverlay
+      active={canvasActivity !== null}
+      label={canvasActivity ?? "Editing the canvas"}
+      rulersVisible={rulersVisible}
+      onStop={stopAgent}
+    />
     <aside
       id="canvas-sidebar"
       className={`pointer-events-none absolute bottom-15 left-0 top-15 z-[1] flex w-80 ${
@@ -252,21 +269,20 @@ export default function Sidebar({
             <>
               <ConversationPanel
                 messages={session.visibleMessages}
+                conversationReady={conversation.isReady}
                 runId={session.outgoing?.message.id ?? agentRun.runId}
                 status={session.outgoing ? "running" : agentRun.status}
-                steps={session.outgoing?.steps ?? agentRun.steps}
+                steps={agentSteps}
                 error={session.outgoing ? undefined : agentRun.error}
-                onStop={
-                  session.outgoing
-                    ? () => void session.handlePromptAction()
-                    : agentRun.stop
-                }
+                onStop={stopAgent}
                 modelLabel={getAiModelSelectionLabel(session.selectedModelId)}
                 canEditMessages={session.canEditMessages}
                 canRetryMessages={session.canRetryMessages}
                 canResendEditedMessage={session.canResendEditedMessage}
                 editingMessageId={session.editingMessageId}
                 editingDraft={session.editingDraft}
+                editingAttachments={session.editingAttachments}
+                onRemoveEditingAttachment={session.removeEditingAttachment}
                 onEditMessage={session.handleEditMessage}
                 onEditDraftChange={session.setEditingDraft}
                 onCancelEditMessage={session.cancelMessageEdit}
@@ -276,6 +292,7 @@ export default function Sidebar({
                 onRetryMessage={(messageId) =>
                   void session.handleRetryMessage(messageId)
                 }
+                onRetryFailedRun={session.handleRetryFailedRun}
                 canAnswerQuestions={session.canAnswerQuestions}
                 onAnswerQuestions={(messageId, reply) =>
                   void session.handleAnswerQuestions(messageId, reply)
@@ -319,7 +336,7 @@ export default function Sidebar({
                 {conversation.error && (
                   <p
                     role="alert"
-                    className="mb-1 rounded bg-red-700 px-2 py-1 text-[10px] leading-3 text-white"
+                    className="mb-1 font-semibold rounded bg-red-700 px-2 py-1 text-[10px] leading-3 text-white"
                   >
                     {conversation.error}
                   </p>
@@ -342,8 +359,10 @@ export default function Sidebar({
                   conversationReady={conversation.isReady}
                   isEditingMessage={session.editingMessageId !== null}
                   selectedModelId={session.selectedModelId}
+                  efforts={session.efforts}
                   allowedModelIds={allowedModelIds}
                   onModelChange={session.setSelectedModelId}
+                  onEffortChange={session.setSelectedEffort}
                   onPromptChange={session.setPrompt}
                   onResetPlaceholder={session.resetPlaceholder}
                   onFilesSelected={session.addAttachments}
@@ -417,5 +436,6 @@ export default function Sidebar({
         )}
       </div>
     </aside>
+    </>
   );
 }

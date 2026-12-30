@@ -3,7 +3,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   Brain,
-  Check,
   ChevronRight,
   Eye,
   FileSearch,
@@ -23,6 +22,8 @@ type ThinkingIndicatorProps = {
   steps: AgentStep[];
   error?: string;
   onStop?: () => void;
+  onRetry: () => void;
+  canRetry: boolean;
 };
 
 const ICONS: Record<StepKind, typeof Brain> = {
@@ -52,6 +53,8 @@ export function ThinkingIndicator({
   steps,
   error,
   onStop,
+  onRetry,
+  canRetry,
 }: ThinkingIndicatorProps) {
   const running = status === "running";
   // null means "follow the run": open while working, closed when done.
@@ -158,9 +161,13 @@ export function ThinkingIndicator({
           </div>
           <button
             type="button"
-            className="self-end rounded p-1 text-xs font-semibold text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-white"
+            aria-label="Retry failed request"
+            title="Retry"
+            disabled={!canRetry}
+            onClick={onRetry}
+            className="self-end rounded p-1 text-xs font-semibold text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-30"
           >
-            <RotateCcw size={12} />
+            <RotateCcw size={12} aria-hidden="true" />
           </button>
         </div>
       )}

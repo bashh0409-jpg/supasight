@@ -10,7 +10,12 @@ import {
   parseAgentHistory,
 } from "@/lib/ai/agent-request";
 import { getAutoModelCandidates, resolveAutoModel } from "@/lib/ai/auto-model";
-import { getAiModel, isAutoModelId } from "@/lib/ai/models";
+import {
+  getAiModel,
+  isAiEffort,
+  isAutoModelId,
+  isRaisedEffort,
+} from "@/lib/ai/models";
 import { FalImageError, removeImageBackground } from "@/lib/ai/fal-image";
 import { AiProviderError, hasProviderKey } from "@/lib/ai/provider";
 import { streamCanvasAgentResponse } from "@/lib/ai/provider-stream";
@@ -22,7 +27,10 @@ import {
   releaseCredits,
   settleCredits,
 } from "@/lib/billing/account";
-import { BACKGROUND_REMOVAL_CREDITS } from "@/lib/billing/credits";
+import {
+  BACKGROUND_REMOVAL_CREDITS,
+  estimateStoppedUsage,
+} from "@/lib/billing/credits";
 import { BillingError } from "@/lib/billing/errors";
 import type {
   AgentGeneratedImage,
@@ -30,7 +38,7 @@ import type {
   AgentRequest,
 } from "@/lib/ai/types";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const PROJECT_ID_PATTERN = UUID_PATTERN;
@@ -241,6 +249,12 @@ function parseRequest(value: unknown): AgentRequest | null {
   ) {
     return null;
   }
+  let effort: AgentRequest["effort"];
+  if (value.effort !== undefined) {
+    const model = getAiModel(value.modelId);
+    if (!model || !isAiEffort(model, value.effort)) return null;
+    effort = value.effort;
+  }
   const history = parseAgentHistory(value.history);
   const context = parseAgentCanvasContext(value.context);
   const attachments = parseAgentAttachments(
@@ -252,6 +266,7 @@ function parseRequest(value: unknown): AgentRequest | null {
 
   return {
     modelId: value.modelId,
+    ...(effort ? { effort } : {}),
     projectId: value.projectId,
     prompt: value.prompt.trim(),
     history,
@@ -355,7 +370,7 @@ export async function POST(request: Request) {
       return errorResponse(error.message, error.status);
     }
     console.error("Could not reserve canvas agent credits:", error);
-    return errorResponse("Could not check AI credits.", 500);
+    return errorResponse("Could not check your tokens.", 500);
   }
 
   const providerController = new AbortController();
@@ -370,7 +385,7 @@ export async function POST(request: Request) {
   const timeout = setTimeout(() => {
     timedOut = true;
     providerController.abort();
-  }, 55_000);
+  }, isRaisedEffort(activeModel, agentRequest.effort) ? 240_000 : 55_000);
 
   const streamBody = new ReadableStream<Uint8Array>({
     start(streamController) {
@@ -392,6 +407,7 @@ export async function POST(request: Request) {
       let thinkingStepId: string | null = null;
       let thinkingStepOpen = false;
       let responseStepId: string | null = null;
+      let sentCharacters = 0;
       send({
         type: "step_start",
         id: contextStepId,
@@ -418,6 +434,7 @@ export async function POST(request: Request) {
                 );
                 agentReservationId = reservation.id;
                 activeModel = candidate;
+                sentCharacters = 0;
               }
               streamed = await streamCanvasAgentResponse(
                 candidate,
@@ -430,6 +447,7 @@ export async function POST(request: Request) {
                     contextStepOpen = false;
                   },
                   onThinkingDelta: (text) => {
+                    sentCharacters += text.length;
                     if (!thinkingStepOpen) {
                       const stepId = crypto.randomUUID();
                       thinkingStepId = stepId;
@@ -446,6 +464,7 @@ export async function POST(request: Request) {
                     }
                   },
                   onResponseDelta: (text) => {
+                    sentCharacters += text.length;
                     if (thinkingStepOpen && thinkingStepId) {
                       send({ type: "step_end", id: thinkingStepId });
                       thinkingStepOpen = false;
@@ -582,7 +601,23 @@ export async function POST(request: Request) {
           send({ type: "done" });
         } catch (error) {
           if (agentReservationId) {
-            await releaseCredits(agentReservationId).catch(() => undefined);
+            // A run the user stopped still costs what it sent. Failed and
+            // timed-out runs are refunded.
+            const billing =
+              clientDisconnected && !timedOut && sentCharacters > 0
+                ? finishAgentBilling(
+                    agentReservationId,
+                    activeModel.id,
+                    estimateStoppedUsage(
+                      agentRequest.attachments.length,
+                      sentCharacters,
+                    ),
+                    agentRequest.attachments.length,
+                  )
+                : releaseCredits(agentReservationId);
+            await billing.catch((billingError: unknown) => {
+              console.error("Could not finish canvas agent billing:", billingError);
+            });
             agentReservationId = null;
           }
           if (clientDisconnected) return;

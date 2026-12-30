@@ -1,6 +1,10 @@
 import "server-only";
 
 import type { AiModelId } from "@/lib/ai/models";
+import {
+  createAdminClient,
+  isSupabaseAdminConfigured,
+} from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   BACKGROUND_REMOVAL_CREDITS,
@@ -83,8 +87,9 @@ export function parseBillingStatus(value: unknown): BillingStatus | null {
 async function rpc(
   name: string,
   args?: Record<string, unknown>,
+  asAdmin = false,
 ): Promise<unknown> {
-  const supabase = await createClient();
+  const supabase = asAdmin ? createAdminClient() : await createClient();
   const { data, error } = await supabase.rpc(name, args);
   if (error) {
     throw billingErrorFromUnknown(error, "Could not update billing.");
@@ -119,13 +124,19 @@ export async function reserveCredits(
   kind: "agent" | "transcribe" | "background_removal",
   modelId?: string,
 ): Promise<CreditReservation> {
+  // Only the server can settle or release credits, so don't reserve any that
+  // it couldn't settle.
+  if (!isSupabaseAdminConfigured()) {
+    console.error("Set SUPABASE_SERVICE_ROLE_KEY to use AI credits.");
+    throw new BillingError("Tokens are not configured on the server.", 503);
+  }
   const id = await rpc("reserve_billing_credits", {
     credit_count: credits,
     usage_kind: kind,
     usage_model_id: modelId ?? null,
   });
   if (typeof id !== "string") {
-    throw new BillingError("Could not reserve AI credits.", 500);
+    throw new BillingError("Could not reserve tokens.", 500);
   }
   return { id };
 }
@@ -136,16 +147,24 @@ export async function settleCredits(
   inputTokens?: number | null,
   outputTokens?: number | null,
 ) {
-  await rpc("settle_billing_credits", {
-    reservation_id: reservationId,
-    actual_credits: credits,
-    usage_input_tokens: inputTokens ?? null,
-    usage_output_tokens: outputTokens ?? null,
-  });
+  await rpc(
+    "settle_billing_credits",
+    {
+      reservation_id: reservationId,
+      actual_credits: credits,
+      usage_input_tokens: inputTokens ?? null,
+      usage_output_tokens: outputTokens ?? null,
+    },
+    true,
+  );
 }
 
 export async function releaseCredits(reservationId: string) {
-  await rpc("release_billing_credits", { reservation_id: reservationId });
+  await rpc(
+    "release_billing_credits",
+    { reservation_id: reservationId },
+    true,
+  );
 }
 
 export async function beginAgentBilling(

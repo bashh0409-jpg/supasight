@@ -14,12 +14,12 @@ const questions = [
   {
     question: "What is included on the Free plan?",
     answer:
-      "Free includes 3 projects, 2 GB of storage, the Qwen model, and 40 AI credits each month.",
+      "Free includes 3 projects, 2 GB of storage, the Qwen model, and 40 tokens each month.",
   },
   {
-    question: "How do AI credits work?",
+    question: "How do tokens work?",
     answer:
-      "Monthly credits reset each billing period. Unused monthly credits do not roll over. Pro and Studio can buy extra credit packs.",
+      "Tokens reset every month, including on yearly plans. Unused monthly tokens do not roll over. Pro and Studio can buy extra token packs.",
   },
   {
     question: "How do I upgrade or change plans?",
@@ -34,27 +34,27 @@ const questions = [
   {
     question: "Can I share a project?",
     answer:
-      "Project sharing is included on Pro and Studio. Open a project and use the share controls to invite people.",
+      "Project sharing is included on every plan. Open a project and use the share controls to invite people.",
   },
   {
     question: "What can I import onto the canvas?",
     answer:
-      "You can add images, videos, links, and files. Pro and Studio also include imports from Pinterest, Instagram, and Behance.",
+      "You can add images, videos, links, and files, and import from Pinterest, Instagram, and Behance.",
   },
   {
     question: "How do I crop or grade an image?",
     answer:
-      "Select an image on the canvas, then use the styles panel. Cropping is available on every plan. Colour grading is included on Pro and Studio.",
+      "Select an image on the canvas, then use the styles panel. Cropping and colour grading are available on every plan.",
   },
   {
-    question: "What happens when I run out of credits?",
+    question: "What happens when I run out of tokens?",
     answer:
-      "AI actions stop until credits reset or you upgrade. Pro and Studio can top up credits from Billing & Usage.",
+      "AI actions stop until tokens reset or you upgrade. Pro and Studio can top up tokens from Billing & Usage.",
   },
   {
-    question: "Where do unused credits go?",
+    question: "Where do unused tokens go?",
     answer:
-      "Monthly credits reset at the end of each billing period. Top-up credits stay on the account until they are used.",
+      "Unused monthly tokens are lost when tokens reset each month. Top-up tokens stay on the account until they are used.",
   },
   {
     question: "How do I sign out?",

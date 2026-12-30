@@ -37,29 +37,29 @@ const COMPARE_GROUPS: {
       ["Infinite canvas", true, true, true],
       ["Images, links, text, notes and shapes", true, true, true],
       ["Frames and auto layout", true, true, true],
-      ["Imports from Pinterest, Instagram and Behance", false, true, true],
+      ["Imports from Pinterest, Instagram and Behance", true, true, true],
     ],
   },
   {
     title: "Editing",
     rows: [
       ["Image cropping", true, true, true],
-      ["Colour grading", false, true, true],
-      ["Video trim, speed and volume", false, true, true],
+      ["Colour grading", true, true, true],
+      ["Video trim", true, true, true],
     ],
   },
   {
     title: "AI",
     rows: [
       ["Models", "Qwen", "All models", "All models"],
-      ["Monthly credits", "40", "800", "2,500"],
-      ["Credit top-ups", false, true, true],
-      ["AI agent that suggests edits you approve", false, false, true],
+      ["Monthly tokens", "40", "800", "2,500"],
+      ["Token top-ups", false, true, true],
+      ["AI agent that suggests edits you approve", true, true, true],
     ],
   },
   {
     title: "Sharing",
-    rows: [["Project sharing", false, true, true]],
+    rows: [["Project sharing", true, true, true]],
   },
 ];
 

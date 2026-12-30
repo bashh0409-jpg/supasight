@@ -183,7 +183,7 @@ export default function CanvasModals({
                   {imageNameError && (
                     <p
                       role="alert"
-                      className="px-2 pt-2 text-[10px] text-red-600"
+                      className="px-2 pt-2 font-semibold text-[10px] text-red-600"
                     >
                       {imageNameError}
                     </p>

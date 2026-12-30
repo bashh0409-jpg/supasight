@@ -1,11 +1,22 @@
-import { AI_MODELS, getAiModel, type AiModel } from "./models";
+import { AI_MODELS, getAiModel, type AiModel, type AiModelId } from "./models";
+
+// Auto stays within these, so adding a model to the menu can't raise its cost.
+const AUTO_MODEL_IDS: readonly AiModelId[] = [
+  "qwen:qwen4-35b-a3b",
+  "openai:gpt-6-luna",
+  "anthropic:claude-sonnet-5-6",
+  "google:gemini-4-neon",
+];
 
 export function getAutoModelCandidates(
   preferred: AiModel,
   allModels: boolean,
   isConfigured: (model: AiModel) => boolean = () => true,
 ) {
-  const pool = allModels ? [preferred, ...AI_MODELS] : [preferred];
+  const pool = allModels ? [
+        preferred,
+        ...AI_MODELS.filter((model) => AUTO_MODEL_IDS.includes(model.id)),
+      ] : [preferred];
   const seen = new Set<string>();
   return pool.filter((model) => {
     if (seen.has(model.id) || !isConfigured(model)) return false;

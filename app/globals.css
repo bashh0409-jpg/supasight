@@ -241,6 +241,13 @@ button, a {
 @theme {
   --animate-shimmer: shimmer 2s linear infinite;
   --animate-wave: wave 0.9s ease-in-out infinite;
+  --animate-agent-glow: agent-glow 2.4s ease-in-out infinite;
+  --animate-model-swap: model-swap 300ms ease-out both;
+
+  @keyframes model-swap {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
 
   @keyframes shimmer {
     from { background-position: 200% 0; }
@@ -250,6 +257,11 @@ button, a {
   @keyframes wave {
     0%, 100% { transform: scaleY(0.35); }
     50% { transform: scaleY(1); }
+  }
+
+  @keyframes agent-glow {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
   }
 }
 
